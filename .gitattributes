@@ -1,0 +1,4 @@
+*.tar.xz binary
+*.sig binary
+third_party/genode/tree/tool/boot/bender binary
+third_party/** linguist-vendored -whitespace
