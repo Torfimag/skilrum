@@ -1,65 +1,66 @@
-# skilrum
-The beginning of a desktop OS built on capabilities and security
+# Skilrum (working name)
 
-*Skilrum is a working name. It may change when the proof of concept is published (POC).*
+A secure, capability-based desktop operating system, built on the
+Genode OS Framework. Nothing in Skilrum has ambient authority: a program can
+only reach what it has explicitly been granted, and plugging a cable in
+grants nothing.
 
-**Apps get the file you pick. Nothing else.**
+> **Status: early design and proof-of-concept. Not usable yet, and not
+> safe for real data.** Releases 0.1–0.5 are experiments with minimal
+> maintenance; 0.6 is the first release meant for real use. See the
+> roadmap in the planning repository.
 
-A proof of concept on [Genode](https://genode.org): a document viewer that has been completely taken over by an attacker should still only reach the one file the user chose to give the viewer permission to in the first place. 
+"Skilrum" is a working name and may change before the first release.
 
-> **Status: nothing to run yet.** The rules and the test setup exist, the components do not.
-> This is an experimental hobby project maintained by one person. **Do not rely on it to protect anything.**
+## What this is
 
-## Written with assistens of AI
+- A desktop where the thing that opens a file cannot reach the network,
+  and the thing with the network cannot read your files.
+- Built in Rust on top of Genode. One thin layer (`rt/`) knows Genode;
+  everything else is written against our own interfaces.
+- The goal for milestone 1 is a standalone desktop. Networking, servers
+  and organisations come later.
 
-Much of the text and code here, is written with Claude. One person decides what is built and approves the rules. 
+## Repository layout
 
-What we do about it:
+- `rt/` — the only layer that knows Genode's interfaces.
+- `components/` — our own components (the permission core).
+- `genode-derived/` — code derived from Genode's source; see its own
+  licence note below.
+- `poc/` — the 0.1 proof-of-concept and the "break out" challenge.
+- `tools/beroenden.py` — the dependency checker that keeps the plan
+  ordered.
+- `docs/manual/` — the technical manual.
 
-- **Rules before code.** 19 rules say what must hold ([docs/regler.md](docs/regler.md), in Swedish). They were approved before any component was written.
-- **Other eyes on the rules.** The rules were built in many iterations between a person and three different AI models (from different companys). The other AI models probably share blind spots with Claude, so this does not replace a human reviewer.
-- **Every rule gets a test**, and a rule without a test that ran counts as a failure once its milestone is done.
-- **Attacks and planted faults** will be used to check that the tests can actually fail.
-- **Trusted components are called "unreviewed"** until someone other than the maintainer has read them. Today that means all of them.
+## Building
 
-What was asked, and to which model, is noted in [docs/ai](docs/ai/README.md).
-
-## What the proof of concept should show
-
-1. **One file.** A viewer under an attacker's control can only read the file the user picked.
-2. **Take it back.** Once the user revokes access, it cannot read any more of that file.
-3. **No way out.** It has no other way out than its own window.
-
-We do **not** promise that the viewer forgets, or keeps secret, what it has already read.
-
-## Known limits
-
-- Bugs in Genode's kernel, in drivers or in firmware can break every rule.
-- Covert channels, such as response times or processor load, are not covered.
-- A user can still be talked into picking the wrong file.
-- Look-alike letters from different alphabets cannot be exposed reliably in a file name.
-
-The full list is in [docs/regler.md](docs/regler.md).
-
-## Run the checks
-
-You need Python 3.9 or later, [rustup](https://rustup.rs) and `cargo-deny`:
-
-```bash
-cargo install cargo-deny --locked
-./test 1
-```
-
-| Command | Checks | State |
-|---|---|---|
-| `./test 1` | Formatting, warnings, tests in debug and release builds, dependencies, rule coverage | Works |
-| `./test 2` | The components on Genode's own kernel in QEMU | Not built |
-| `./test 3` | The same on a real computer | Not built |
-
-A layer that is not built reports failure, not success.
+Not yet. The 0.1 proof-of-concept build instructions will be added here
+when it is ready. It targets Sculpt OS 26.10 on x86-64.
 
 ## Licence
 
-Our own code is available under either [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your option.
+Our own code is dual-licensed under **MIT OR Apache-2.0** (see
+`LICENSE-MIT` and `LICENSE-APACHE`). Code under `genode-derived/` is
+derived from Genode's source and carries **Genode's licence (AGPLv3
+with the Genode exception)**; it is kept in separate directories and is
+never mixed into files under our own licence. Third-party components and
+their licences are listed in `NOTICE`.
 
-Genode is licensed under AGPLv3 with an exception for linked components. When our components are distributed together with Genode, the AGPLv3 applies to the combined system.
+## Use of AI
+
+This project is built with heavy use of an AI assistant, and that is
+stated openly. AI-written code is allowed where its use is disclosed and
+a human can explain what it does. Design conversations are written by
+people. There are no autonomous agents acting on the project. See
+`AI.md`.
+
+## Contributing
+
+Open an issue and agree on the change first. Keep contributions small
+(around 200 lines). We use the Developer Certificate of Origin (DCO);
+there is no CLA. See `CONTRIBUTING.md`.
+
+## Security
+
+Please report vulnerabilities as described in `SECURITY.md`, not in
+public issues.
