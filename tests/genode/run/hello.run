@@ -1,0 +1,8 @@
+# One program of ours on Genode's own kernel.
+
+source [file dirname [info script]]/skilrum.inc
+
+create_boot_directory
+install_genode
+install_config "config[parent_provides][start hello test-hello]\n-\n"
+build_boot_image test-hello

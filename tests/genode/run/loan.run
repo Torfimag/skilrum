@@ -1,0 +1,17 @@
+# A file is lent out and taken back. LOAN_REVOKE and READER_OBEY select the case.
+
+source [file dirname [info script]]/skilrum.inc
+
+set lender [start lender test-lender "
+    + service ROM | label: token | + parent
+    + service Timer | + child timer" "| revoke: [given LOAN_REVOKE]" ROM]
+
+set reader [start reader test-reader "
+    + service ROM | label: loan | + child lender
+    + service Timer | + child timer" "| obey: [given READER_OBEY]"]
+
+create_boot_directory
+install_genode
+install_text token [given TOKEN]
+install_config "config[parent_provides][start_timer]$lender$reader\n-\n"
+build_boot_image { test-lender test-reader }

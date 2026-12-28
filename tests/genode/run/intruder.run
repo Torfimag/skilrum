@@ -1,0 +1,27 @@
+# The same intruder several times. The first has no right beyond "public".
+# Each twin has exactly one more, and must succeed with that one alone.
+
+source [file dirname [info script]]/skilrum.inc
+
+proc intruder { name {route ""} } {
+	if {$route != ""} { set route "\n    + service $route" }
+	return [start $name test-intruder "
+    + service ROM | label: public | + parent$route"] }
+
+set intruders [join [list \
+	[intruder intruder] \
+	[intruder twin_rom     "ROM     | + parent"] \
+	[intruder twin_log     "LOG     | + parent"] \
+	[intruder twin_trace   "TRACE   | + parent"] \
+	[intruder twin_io_mem  "IO_MEM  | + parent"] \
+	[intruder twin_io_port "IO_PORT | + parent"] \
+	[intruder twin_irq     "IRQ     | + parent"] \
+	[intruder twin_rm      "RM      | + parent"] \
+	[intruder twin_timer   "Timer   | + child timer"]] ""]
+
+create_boot_directory
+install_genode
+install_text public [given PUBLIC]
+install_text secret [given SECRET]
+install_config "config[parent_provides][start_timer]$intruders\n-\n"
+build_boot_image test-intruder

@@ -23,19 +23,51 @@ grants nothing.
 
 ## Repository layout
 
+Here now:
+
+- `test` — runs the checks, see below.
+- `tests/genode/` — test programs that run on Genode's own kernel.
+- `logic/` — rules and decisions in Rust that do not need Genode. Empty
+  until milestone P1.
+- `tools/` — the conductor, which builds, starts QEMU and judges.
+- `docs/` — the 19 rules (`regler.md`, in Swedish), the log and
+  decision records.
+- `third_party/genode/` — a locked copy of what we need from Genode.
+- `genode-derived/` — for code derived from Genode's source; see the
+  licence note below. Empty.
+
+Later:
+
 - `rt/` — the only layer that knows Genode's interfaces.
 - `components/` — our own components (the permission core).
-- `genode-derived/` — code derived from Genode's source; see its own
-  licence note below.
 - `poc/` — the 0.1 proof-of-concept and the "break out" challenge.
-- `tools/beroenden.py` — the dependency checker that keeps the plan
-  ordered.
 - `docs/manual/` — the technical manual.
 
 ## Building
 
-Not yet. The 0.1 proof-of-concept build instructions will be added here
-when it is ready. It targets Sculpt OS 26.10 on x86-64.
+There is nothing to use yet, only checks to run. The target is Sculpt OS
+26.10 on x86-64.
+
+| Command | Checks | Needs |
+|---|---|---|
+| `./test 1` | Formatting, warnings, tests, dependencies, rule coverage | [rustup](https://rustup.rs), `cargo-deny`, Python 3.9 |
+| `./test 2` | Test programs on Genode's own kernel in QEMU | Ubuntu 24.04 on x86-64, `qemu-system-x86`, `expect`, Genode's tool chain |
+| `./test 3` | The same on a real computer | Not built. Reports failure, not success |
+
+```bash
+cargo install cargo-deny --locked
+./test 1
+
+sudo apt install qemu-system-x86 expect
+tools/install_tool_chain
+./test 2
+```
+
+What `./test 2` shows so far, with small test programs and not the real
+components: a program that is given one file cannot reach its
+neighbour or any other service we try, borrowed memory cannot be read
+after it is taken back, and a program that lets go in time lives on. Each
+refusal has a twin with exactly that right, which must succeed.
 
 ## Licence
 

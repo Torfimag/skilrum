@@ -1,0 +1,21 @@
+#!/bin/sh
+# Installs the tool chain that Genode Labs publishes, on Ubuntu 24.04.
+# The checksum is the one stated at https://genode.org/download/tool-chain.
+set -eu
+
+url=https://codeberg.org/genodelabs/genode/releases/download/25.05/genode-toolchain-25.05-ubuntu-24.04.tar.xz
+sum=6cab8e5f4490399a296a73b01695d5fb055a40f6ac04d61a3f7a7344003eb739
+
+cd "$(dirname "$0")/.."
+file=build/genode-tool-chain.tar.xz
+mkdir -p build
+
+# The checksum is checked every time, also for a file from an earlier run.
+if ! echo "$sum  $file" | sha256sum --check --status 2>/dev/null; then
+	curl --fail --location --silent --show-error --retry 3 --output "$file" "$url"
+	echo "$sum  $file" | sha256sum --check
+fi
+
+# -P keeps the absolute path, which is where Genode's build system looks.
+sudo tar --extract --xz --absolute-names --file "$file"
+/usr/local/genode/tool/25.05/bin/genode-x86-g++ --version | head -1
