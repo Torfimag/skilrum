@@ -1,6 +1,7 @@
 #!/bin/sh
 # Installs the tool chain that Genode Labs publishes, on Ubuntu 24.04.
 # The checksum is the one stated at https://genode.org/download/tool-chain.
+# Its programs also need the package libfl2.
 set -eu
 
 url=https://codeberg.org/genodelabs/genode/releases/download/25.05/genode-toolchain-25.05-ubuntu-24.04.tar.xz
