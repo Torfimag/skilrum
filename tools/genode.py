@@ -1,0 +1,191 @@
+"""Builds our programs and boot images with the locked copy of Genode.
+
+Everything from Genode comes from third_party/genode. Nothing is downloaded.
+The kernel, init and the timer are the binaries that Genode Labs has signed.
+Only our own programs are compiled, with Genode's build system and tool chain.
+"""
+
+import hashlib
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+LOCKED = ROOT / "third_party" / "genode"
+TREE = LOCKED / "tree"
+OURS = ROOT / "tests" / "genode"
+BUILD = ROOT / "build" / "genode"
+DEPOT = BUILD / "depot"
+
+# Sculpt OS 26.10.2. Changing a version is a decision (BR111), not maintenance.
+VERSIONS = {
+    "bin/x86_64/base-hw-pc": "2026-12-10",
+    "bin/x86_64/init": "2026-12-10",
+    "src/base-hw-pc": "2026-12-10",
+    "src/init": "2026-12-10",
+    "api/base": "2026-12-10",
+    "api/base-hw": "2025-12-11",
+    "api/os": "2026-12-08",
+    "api/report_session": "2024-08-28",
+    "api/sandbox": "2025-12-11",
+    "api/timer_session": "2026-08-24",
+}
+
+# Genode Labs Depot 17.05 <depot@genode.org>
+SIGNER = "6566131D7AD813BA544BA91BDA439C67842B4F25"
+
+TOOL_CHAIN = pathlib.Path(
+    os.environ.get("GENODE_TOOL_CHAIN", "/usr/local/genode/tool/25.05")
+)
+PREFIX = str(TOOL_CHAIN / "bin" / "genode-x86-")
+
+TIME_LIMIT = 900  # seconds per command
+
+
+class Failed(Exception):
+    """A command failed. The message is what the reader of the log needs."""
+
+
+def run(command, cwd=ROOT, env=None):
+    """Return the output, or raise Failed."""
+    try:
+        done = subprocess.run(
+            [str(part) for part in command],
+            cwd=str(cwd),
+            env=dict(os.environ, **(env or {})),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=TIME_LIMIT,
+        )
+    except FileNotFoundError:
+        raise Failed("{} is not installed".format(command[0]))
+    except subprocess.TimeoutExpired:
+        raise Failed("{} took over {} s".format(command[0], TIME_LIMIT))
+    output = done.stdout.decode("utf-8", "replace")
+    if done.returncode != 0:
+        raise Failed("exit code {}\n{}".format(done.returncode, output))
+    return output
+
+
+def archives():
+    """Return {path below the depot: archive file}."""
+    base = LOCKED / "archives" / "genodelabs"
+    return {
+        "{}/{}".format(name, version): base / name / (version + ".tar.xz")
+        for name, version in VERSIONS.items()
+    }
+
+
+def check_signatures(files, pubkey=LOCKED / "pubkey"):
+    """Return problems. Each file must be signed by exactly the key we expect."""
+    problems = []
+    with tempfile.TemporaryDirectory() as home:
+        env = {"GNUPGHOME": home}
+        run(["gpg", "--batch", "--quiet", "--import", pubkey], env=env)
+        for name, path in sorted(files.items()):
+            signature = path.with_name(path.name + ".sig")
+            command = ["gpg", "--batch", "--status-fd", "1", "--verify"]
+            try:
+                output = run(command + [signature, path], env=env)
+            except Failed:
+                output = ""
+            if not re.search(r"^\[GNUPG:\] VALIDSIG " + SIGNER + " ", output, re.M):
+                problems.append("no valid signature: " + name)
+    return problems
+
+
+def check_archives():
+    """Return problems, also if the check itself would miss a changed file."""
+    problems = check_signatures(archives())
+    name, original = sorted(archives().items())[0]
+    with tempfile.TemporaryDirectory() as folder:
+        copy = pathlib.Path(folder) / original.name
+        data = bytearray(original.read_bytes())
+        data[len(data) // 2] ^= 1
+        copy.write_bytes(bytes(data))
+        shutil.copy(str(original) + ".sig", str(copy) + ".sig")
+        if not check_signatures({name: copy}):
+            problems.append("a changed file was accepted, so the check is broken")
+    return problems
+
+
+def prepare():
+    """Create the build directory from the locked copy, from scratch."""
+    if BUILD.exists():
+        shutil.rmtree(str(BUILD))
+    for name, path in archives().items():
+        target = (DEPOT / "genodelabs" / name).parent
+        target.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(str(path)) as archive:
+            archive.extractall(str(target), filter="data")
+
+    api = [
+        DEPOT / "genodelabs" / name / version
+        for name, version in VERSIONS.items()
+        if name in ("api/base", "api/timer_session", "api/os")
+    ]
+    config = BUILD / "etc"
+    config.mkdir()
+    (config / "build.conf").write_text(
+        "GENODE_DIR   := {}\n".format(TREE)
+        + "BASE_DIR     := $(GENODE_DIR)/repos/base\n"
+        + "override KERNEL :=\n"
+        + "REPOSITORIES := {}\n".format(" ".join(str(p) for p in [OURS] + api))
+    )
+    (config / "specs.conf").write_text("SPECS += genode x86_64\n")
+    (config / "tools.conf").write_text("CROSS_DEV_PREFIX := {}\n".format(PREFIX))
+    (BUILD / "Makefile").symlink_to(TREE / "tool" / "builddir" / "build.mk")
+
+
+def compile_programs():
+    names = sorted(p.parent.name for p in (OURS / "src" / "test").glob("*/target.mk"))
+    if not names:
+        raise Failed("no programs found")
+    return run(["make"] + ["test/" + name for name in names], cwd=BUILD)
+
+
+def boot_image(script, name, values):
+    """Assemble a boot image from tests/genode/run/<script>.run."""
+    env = dict(values)
+    env["GENODE_BASE_HW_PC"] = VERSIONS["src/base-hw-pc"]
+    env["GENODE_INIT"] = VERSIONS["src/init"]
+    command = [TREE / "tool/run/run", "--genode-dir", TREE, "--name", name]
+    command += ["--specs", "genode hw x86_64 64bit x86 pc", "--board", "pc"]
+    command += ["--repositories", "{} {}".format(OURS, TREE / "repos/base-hw")]
+    command += ["--cross-dev-prefix", PREFIX, "--depot-dir", DEPOT, "--skip-build"]
+    command += ["--include", "boot_dir/hw"]
+    command += ["--include", OURS / "run" / (script + ".run")]
+    run(command, cwd=BUILD, env=env)
+    image = BUILD / "var" / "run" / name / "boot" / "image-hw.elf"
+    if not image.is_file():
+        raise Failed("no boot image was created")
+    return image
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def versions():
+    """What the result depends on, for the saved report."""
+
+    def first_line(command):
+        try:
+            return run(command).splitlines()[0]
+        except (Failed, IndexError):
+            return "unknown"
+
+    compiler = pathlib.Path(PREFIX + "g++")
+    return {
+        "genode": "sculpt-26.10.2",
+        "compiler": first_line([compiler, "--version"]),
+        # Tells a tool chain from Genode Labs from one that was built locally.
+        "compiler_sha256": sha256(compiler) if compiler.is_file() else "missing",
+        "linker": first_line([PREFIX + "ld", "--version"]),
+        "qemu": first_line(["qemu-system-x86_64", "--version"]),
+    }

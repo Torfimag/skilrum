@@ -1,0 +1,19 @@
+Skilrum (working name)
+
+Our own code is available under either the MIT licence (LICENSE-MIT) or the
+Apache License 2.0 (LICENSE-APACHE), at your option.
+
+Third-party material in this repository
+---------------------------------------
+
+third_party/genode/
+    Parts of the Genode OS Framework, copyright Genode Labs GmbH and others.
+    GNU Affero General Public License version 3 with a linking exception, see
+    third_party/genode/tree/LICENSE. The source of the kernel and init is in
+    third_party/genode/archives/genodelabs/src/.
+
+third_party/genode/tree/tool/boot/bender
+    Boot helper from the morbo project, a program of its own under the GPL. The
+    binary is the one in Genode's source tree. Genode states the source as
+    https://github.com/alex-ab/morbo, branch genode_bender, commit
+    77a69185981de373905ae7e9c4ae24cd5cb1ac99. See the README next to it.

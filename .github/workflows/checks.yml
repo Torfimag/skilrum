@@ -1,0 +1,48 @@
+name: checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  layer-1:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust version in rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked --version 0.22.3
+      - name: Run layer 1
+        run: ./test 1
+
+  layer-2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install QEMU, expect and what the tool chain needs
+        run: sudo apt-get update && sudo apt-get install --yes qemu-system-x86 expect libfl2
+      - name: Look for the tool chain from an earlier run
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/genode-tool-chain.tar.xz
+          key: genode-tool-chain-25.05-ubuntu-24.04
+      - name: Install Genode's tool chain
+        run: tools/install_tool_chain
+      - name: Run layer 2
+        run: ./test 2
+      - name: Save the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: layer-2-results
+          path: results/

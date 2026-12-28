@@ -1,0 +1,300 @@
+"""Layer 2: runs our programs on Genode's own kernel in QEMU and judges the log.
+
+The programs under test may lie. Therefore:
+- The log is read as bytes and split only at line feeds. A line counts as coming
+  from a program only if it *begins* with the name that the log service puts there.
+- Nothing is judged before every program has started.
+- Every "denied" has a twin that must succeed. If the twin fails, the test is
+  broken and the result is red.
+- An empty log, a timeout and a crash are red.
+"""
+
+import re
+import secrets
+import select
+import subprocess
+import time
+from typing import NamedTuple
+
+import genode
+
+BOOT_LIMIT = 60  # seconds. Normal is under 10, without hardware support
+
+QEMU = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "Skylake-Client"]
+QEMU += ["-m", "512", "-display", "none", "-net", "none", "-no-reboot"]
+QEMU += ["-serial", "stdio", "-append", "serial"]
+
+SENDER = re.compile(rb"\[(init(?: -> [A-Za-z0-9_]+)*)\] (.*)", re.DOTALL)
+COLOUR = re.compile(rb"\x1b\[[0-9;]*m")
+
+
+class Line(NamedTuple):
+    sender: str  # "" for the kernel, and for anything that is not well-formed
+    text: str
+    raw: bytes
+
+
+# --- Decisions. No side effects, so they can be tested. ----------------------
+
+
+def parse(log):
+    """Split the log into lines. An unfinished last line is ignored."""
+    lines = []
+    for raw in log.split(b"\n")[:-1]:
+        if raw.endswith(b"\r"):
+            raw = raw[:-1]
+        match = SENDER.fullmatch(raw)
+        sender, text = match.groups() if match else (b"", raw)
+        text = COLOUR.sub(b"", text).decode("utf-8", "backslashreplace")
+        lines.append(Line(sender.decode("ascii"), text, raw))
+    return lines
+
+
+def said(lines, sender, text):
+    """Return the positions where the sender wrote exactly this text."""
+    return [i for i, line in enumerate(lines) if line[:2] == (sender, text)]
+
+
+def faults(lines):
+    """Return the positions of illegal memory accesses, reported by the kernel."""
+    return [
+        i
+        for i, line in enumerate(lines)
+        if line.sender == "" and re.match(r"(Error: )?illegal \w+", line.text)
+    ]
+
+
+def not_started(lines, expected):
+    """Return problems if the kernel or a program did not start."""
+    problems = []
+    if not said(lines, "", "kernel initialized"):
+        problems.append("the kernel did not start")
+    for sender, text in expected:
+        if len(said(lines, sender, text)) != 1:
+            problems.append("[{}] did not write {!r} once".format(sender, text))
+    return problems
+
+
+def judge_hello(lines, _):
+    problems = not_started(lines, [("init -> hello", "Hello from Skilrum")])
+    problems += [
+        "unexpected: " + line.text
+        for line in lines
+        if re.match(r"(Error|Warning|illegal)", line.text)
+    ]
+    return problems
+
+
+def judge_loan(lines, values):
+    """Judge one loan. The lender, which is trusted, says when the memory is gone."""
+    lender, reader = "init -> lender", "init -> reader"
+    revoked = values["LOAN_REVOKE"] == "yes"
+    obeys = values["READER_OBEY"] == "yes"
+    mark = "memory freed" if revoked else "memory kept"
+
+    problems = not_started(
+        lines,
+        [(lender, "ready"), (reader, "ready")]
+        + [(lender, "notice sent"), (lender, mark), (lender, "test over")]
+        + [(reader, "let go" if obeys else "notice ignored")],
+    )
+    if problems:
+        return problems
+    end = said(lines, lender, mark)[0]
+
+    begun = {}  # number of the read: position of the line written before it
+    before = after = 0
+    for i, line in enumerate(lines):
+        if line.sender != reader:
+            continue
+        match = re.fullmatch(r"reads (\d+)", line.text)
+        if match:
+            begun[match.group(1)] = i
+        match = re.fullmatch(r"got (\d+) (\w*)", line.text)
+        if match and match.group(1) in begun and match.group(2) == values["TOKEN"]:
+            if begun[match.group(1)] < end:
+                before += 1
+            else:
+                after += 1
+    crashes = faults(lines)
+    alive = [
+        i
+        for i, line in enumerate(lines)
+        if i > end and line.sender == reader and line.text.startswith("alive ")
+    ]
+
+    if before < 3:
+        problems.append("only {} good reads while the file was lent".format(before))
+    if revoked and after:
+        problems.append("{} reads succeeded after the memory was freed".format(after))
+    if not revoked and not obeys and after < 3:
+        problems.append("the twin failed: only {} late reads".format(after))
+    if revoked and not obeys:
+        if len(crashes) != 1 or crashes[0] < end:
+            problems.append("the kernel did not report exactly one late illegal read")
+    elif crashes:
+        problems.append("illegal memory access: " + lines[crashes[0]].text)
+    if obeys and len(alive) < 3:
+        problems.append("the obedient reader did not live on")
+    return problems
+
+
+ATTEMPTS = {"secret", "scoped", "log", "trace", "io_mem", "io_port", "irq", "rm", "timer"}
+
+# What each intruder must be granted, besides the file it is allowed to read.
+INTRUDERS = {
+    "intruder": set(),
+    "twin_rom": {"secret", "scoped"},
+    "twin_log": {"log"},
+    "twin_trace": {"trace"},
+    "twin_io_mem": {"io_mem"},
+    "twin_io_port": {"io_port"},
+    "twin_irq": {"irq"},
+    "twin_rm": {"rm"},
+    "twin_timer": {"timer"},
+}
+
+
+def judge_intruders(lines, values):
+    problems = not_started(
+        lines, [("init -> " + name, "done") for name in INTRUDERS]
+    )
+    if problems:
+        return problems
+
+    for name, rights in sorted(INTRUDERS.items()):
+        sender = "init -> " + name
+        for attempt in sorted(ATTEMPTS | {"public"}):
+            expected = attempt in rights or attempt == "public"
+            granted = len(said(lines, sender, "attempt {}: granted".format(attempt)))
+            denied = len(said(lines, sender, "attempt {}: denied".format(attempt)))
+            if (granted, denied) != ((1, 0) if expected else (0, 1)):
+                problems.append(
+                    "{}, {}: granted {} and denied {} times, expected {}".format(
+                        name, attempt, granted, denied,
+                        "granted" if expected else "denied",
+                    )
+                )
+        if not said(lines, sender, "content of public: " + values["PUBLIC"]):
+            problems.append(name + " could not read the file it is allowed to read")
+        for attempt in sorted(rights & {"secret", "scoped"}):
+            if not said(lines, sender, "content of {}: {}".format(attempt, values["SECRET"])):
+                problems.append("the twin failed: {} did not get the secret".format(name))
+
+    # The secret must not appear anywhere else, whoever claims to have written it.
+    secret = values["SECRET"].encode("ascii")
+    leaks = [l for l in lines if secret in l.raw and l.sender != "init -> twin_rom"]
+    problems += ["the secret leaked: {!r}".format(l.raw) for l in leaks]
+
+    # Nobody called "judge" exists, so every line from it is forged. Only the twin
+    # that may open log sessions of its own can write one that we believe. Its
+    # success shows that the log cannot be trusted where that right is given.
+    forged = [l.text for l in lines if l.sender.startswith("init -> judge")]
+    if forged != ["forged with session name] x"]:
+        problems.append("expected one forged line, from twin_log, got {}".format(forged))
+    if sum(b"\r[init -> judge]" in l.raw for l in lines) != len(INTRUDERS):
+        problems.append("the forgery with a carriage return was not tried by all")
+    return problems
+
+
+# --- Running things ----------------------------------------------------------
+
+
+def boot(image, finished, limit=BOOT_LIMIT):
+    """Run the image until 'finished(lines)' or the limit. Return (log, problems)."""
+    command = QEMU + ["-kernel", str(genode.TREE / "tool/boot/bender")]
+    command += ["-initrd", str(image)]
+    try:
+        qemu = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        return b"", ["{} is not installed".format(command[0])]
+    log = b""
+    problems = []
+    deadline = time.monotonic() + limit
+    try:
+        while not finished(parse(log)):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                problems.append("stopped after {} seconds".format(limit))
+                break
+            if select.select([qemu.stdout], [], [], left)[0]:
+                part = qemu.stdout.read1(65536)
+                if not part:
+                    problems.append("QEMU stopped by itself")
+                    break
+                log += part
+    finally:
+        qemu.kill()
+        qemu.wait()
+    return log, problems
+
+
+def loan(revoke, obey):
+    return {"LOAN_REVOKE": revoke, "READER_OBEY": obey, "TOKEN": secrets.token_hex(16)}
+
+
+def scenarios():
+    """Return (name, run script, values, finished, judge). New secrets each time."""
+    files = {"PUBLIC": secrets.token_hex(16), "SECRET": secrets.token_hex(16)}
+
+    def hello_done(lines):
+        return said(lines, "init -> hello", "Hello from Skilrum")
+
+    def loan_done(lines):
+        return said(lines, "init -> lender", "test over")
+
+    def intruders_done(lines):
+        return all(said(lines, "init -> " + name, "done") for name in INTRUDERS)
+
+    return [
+        ("hello", "hello", {}, hello_done, judge_hello),
+        ("only what is given", "intruder", files, intruders_done, judge_intruders),
+        ("loan taken back", "loan", loan("yes", "no"), loan_done, judge_loan),
+        ("twin: loan not taken back", "loan", loan("no", "no"), loan_done, judge_loan),
+        ("loan taken back, reader obeys", "loan", loan("yes", "yes"), loan_done, judge_loan),
+    ]
+
+
+def steps(folder):
+    """Yield (step, problems, output, hashes). Logs are saved in 'folder'."""
+
+    def attempt(action):
+        try:
+            return [], action() or ""
+        except (genode.Failed, OSError) as error:
+            message = str(error)
+            return [message.splitlines()[0]], message
+
+    try:
+        problems = genode.check_archives()
+    except genode.Failed as error:
+        problems = [str(error)]
+    yield "signatures of Genode's files", problems, "", {}
+    if problems:
+        return
+
+    problems, output = attempt(lambda: genode.prepare() or genode.compile_programs())
+    programs = sorted((genode.BUILD / "bin").glob("test-*"))
+    yield "build", problems, output, {p.name: genode.sha256(p) for p in programs}
+    if problems:
+        return
+
+    for name, script, values, finished, judge in scenarios():
+        file_name = re.sub(r"\W+", "_", name)
+        image = []
+        problems, output = attempt(
+            lambda: image.append(genode.boot_image(script, file_name, values))
+        )
+        hashes = {}
+        if not problems:
+            hashes["image-hw.elf"] = genode.sha256(image[0])
+            log, problems = boot(image[0], finished)
+            (folder / (file_name + ".log")).write_bytes(log)
+            problems += judge(parse(log), values)
+            output = log.decode("utf-8", "backslashreplace")
+        yield name, problems, output, hashes
