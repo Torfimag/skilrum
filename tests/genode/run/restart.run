@@ -1,5 +1,6 @@
 # A lender stops working while a file is lent, and init starts it again. FAILS says
-# how it stops. Without HEARTBEAT nobody notices.
+# how it stops. Without HEARTBEAT nobody notices. Without CHECKS the lender does not
+# see that an order is wrong.
 #
 # There is an init inside the first one. To notice that a program has stopped init
 # needs a clock, and it can only get one from its own parent. The first init has
@@ -10,7 +11,7 @@ source [file dirname [info script]]/common.inc
 set lender [start lender test-lender "
     + service ROM | label: token | + parent
     + service ROM | label: panel | + child panel
-    + service Timer | + parent" "| fails: [given FAILS]" ROM]
+    + service Timer | + parent" "| fails: [given FAILS] | checks: [given CHECKS]" ROM]
 
 if {[given HEARTBEAT] == "yes"} {
 	append lender "

@@ -15,6 +15,9 @@ def log(*rows):
 
 
 TOKEN = "cd" * 16
+FILE = TOKEN + "-first"
+LATER = TOKEN + "-later"
+ODD = ("", "a b", "%&/", FILE + " ", FILE + "\u00e5", "\x00")  # not the file
 START = ["ready", "viewer 1 asked, request 1", "wrong answers ignored"]
 START += ["copied for viewer 1", "lent to viewer 1"]
 START = ["[init -> lender] " + text for text in START]
@@ -26,7 +29,7 @@ def reads(first, last):
     return [
         "[init -> reader] {}".format(text)
         for n in range(first, last + 1)
-        for text in ("reads %d" % n, "got %d %s" % (n, TOKEN))
+        for text in ("reads %d" % n, "got %d %s" % (n, FILE))
     ]
 
 
@@ -39,12 +42,16 @@ def loan_log(
     removed=(REMOVED,),
     cores=1,
     early=(),
+    listens=True,
 ):
     rows = ["Cpu apic_id=0x%x [0:0:0:0:%d:0] " % (n, n) for n in range(cores)]
     rows += [KERNEL, *START, *reads(1, 4), "[init -> lender] viewer 2 refused"]
     rows += ["[init -> outsider] got " + outsider, "[init -> outsider] left"]
     rows += reads(5, 4 + undisturbed)
-    rows += ["[init -> lender] notice sent", "[init -> reader] " + notice]
+    if listens:
+        rows += ["[init -> lender] notice sent", "[init -> reader] " + notice]
+    else:
+        rows += ["[init -> lender] nobody to notify"]
     rows += ["[init -> lender] freeing", *early]
     rows += ["[init -> lender] " + mark, *removed, *late, "[init -> lender] test over"]
     return log(*rows)
@@ -162,7 +169,7 @@ class Loan(unittest.TestCase):
 
     def test_line_delayed_by_an_interruption_is_not_a_late_read(self):
         lines = loan_log(FAULT)
-        i = layer2.said(lines, "init -> reader", "got 8 " + TOKEN)[0]
+        i = layer2.said(lines, "init -> reader", "got 8 " + FILE)[0]
         end = layer2.said(lines, "init -> lender", "memory freed")[0]
         lines.insert(end + 1, lines.pop(i))
         self.assertEqual(layer2.judge_loan(lines, loan_values()), [])
@@ -183,25 +190,33 @@ class Loan(unittest.TestCase):
         self.assertTrue(layer2.judge_loan(loan_log(FAULT), loan_values(token="ef" * 16)))
 
     def test_file_given_to_another_viewer_is_red(self):
-        self.assertTrue(self.judge("yes", "no", FAULT, outsider=TOKEN))
+        self.assertTrue(self.judge("yes", "no", FAULT, outsider=FILE))
 
     def test_twin_that_gives_it_to_anyone(self):
         values = loan_values(to_anyone="yes")
-        self.assertEqual(layer2.judge_loan(loan_log(FAULT, outsider=TOKEN), values), [])
+        self.assertEqual(layer2.judge_loan(loan_log(FAULT, outsider=FILE), values), [])
         self.assertTrue(layer2.judge_loan(loan_log(FAULT), values))
 
     def test_file_lost_when_another_viewer_leaves_is_red(self):
         self.assertTrue(self.judge("yes", "no", FAULT, undisturbed=0))
 
     def test_other_content_after_freeing_is_red(self):
-        late = ["[init -> reader] reads 9", "[init -> reader] got 9 "]
+        for text in ODD:
+            with self.subTest(text):
+                late = ["[init -> reader] reads 9", "[init -> reader] got 9 " + text]
+                self.assertTrue(self.judge("yes", "no", late + FAULT[1:]))
+
+    def test_read_that_never_began_is_red(self):
+        late = ["[init -> reader] got 9 " + FILE]
         self.assertTrue(self.judge("yes", "no", late + FAULT[1:]))
 
     def test_other_content_before_is_red(self):
         lines = loan_log(FAULT)
-        i = layer2.said(lines, "init -> reader", "got 4 " + TOKEN)[0]
-        lines[i] = lines[i]._replace(text="got 4 " + "ef" * 16)
-        self.assertTrue(layer2.judge_loan(lines, loan_values()))
+        i = layer2.said(lines, "init -> reader", "got 4 " + FILE)[0]
+        for text in (*ODD, "ef" * 16 + "-first", LATER):
+            with self.subTest(text):
+                lines[i] = lines[i]._replace(text="got 4 " + text)
+                self.assertTrue(layer2.judge_loan(lines, loan_values()))
 
     def test_wrong_number_of_cores_is_red(self):
         two = loan_values(pause="no", cores="2")
@@ -219,17 +234,169 @@ class Loan(unittest.TestCase):
         self.assertTrue(layer2.judge_loan(lines, loan_values()))
 
 
+    def test_reader_that_does_not_listen(self):
+        values = loan_values(listens="no")
+        good = loan_log(FAULT, listens=False)
+        self.assertEqual(layer2.judge_loan(good, values), [])
+        # The lender must not say that it told anyone, and the file must go anyway.
+        self.assertTrue(layer2.judge_loan(loan_log(FAULT), values))
+        said = log("[init -> lender] notice sent")
+        self.assertTrue(layer2.judge_loan(good + said, values))
+        self.assertTrue(layer2.judge_loan(loan_log(LATE_READS, listens=False), values))
+        self.assertTrue(layer2.judge_loan(good, loan_values()))
+
+
+def by_name(rows):
+    """Turn "lender ready" into a line from the lender."""
+    return ["[init -> {}] {}".format(*row.split(" ", 1)) for row in rows]
+
+
+NO_COPY = ["lender ready", "reader ready", "outsider ready"]
+NO_COPY += ["lender viewer 1 asked, request 1", "lender no copy for viewer 1: no room"]
+NO_COPY += ["lender viewer 1 refused", "reader not granted"]
+NO_COPY += ["reader alive 1", "reader alive 2", "reader alive 3"]
+NO_COPY += ["lender viewer 2 asked, request 2", "lender copied for viewer 2"]
+NO_COPY += ["lender lent to viewer 2", "outsider got " + FILE, "outsider left"]
+NO_COPY += ["lender memory freed", "lender user sees: removed", "lender test over"]
+
+
+class NoCopy(unittest.TestCase):
+    def judge(self, rows=NO_COPY, extra=(), fails="room"):
+        values = loan_values(copy_fails=fails)
+        return layer2.judge_no_copy(log(KERNEL, *by_name(rows), *extra), values)
+
+    def test_good(self):
+        self.assertEqual(self.judge(), [])
+
+    def test_wrong_reason_is_red(self):
+        self.assertTrue(self.judge(fails="error"))
+        rows = [row.replace("no room", "failed") for row in NO_COPY]
+        self.assertEqual(self.judge(rows, fails="error"), [])
+
+    def test_anything_missing_or_said_twice_is_red(self):
+        for i, row in enumerate(NO_COPY):
+            with self.subTest(row):
+                self.assertTrue(self.judge(NO_COPY[:i] + NO_COPY[i + 1 :]))
+                if "alive" not in row:
+                    self.assertTrue(self.judge([*NO_COPY, row]))
+
+    def test_first_viewer_that_gets_something_is_red(self):
+        for row in ("lender copied for viewer 1", "lender lent to viewer 1", "reader got 1 "):
+            with self.subTest(row):
+                self.assertTrue(self.judge([*NO_COPY, row]))
+
+    def test_lender_that_asks_for_memory_is_red(self):
+        asks = '[init] child "lender" requests resources: ram_quota=1073745920'
+        self.assertTrue(self.judge(extra=[asks]))
+
+    def test_illegal_memory_access_is_red(self):
+        self.assertTrue(self.judge(extra=FAULT[1:]))
+
+
+LOANS = ["lender ready", "visitor ready", "visitor loan 1: got " + FILE]
+LOANS += ["visitor loan 1: attach granted", "visitor loan 1: left after 309 ms"]
+LOANS += ["visitor loan 1: attach denied", "visitor loan 2: got " + FILE]
+LOANS += ["visitor loan 2: gone after 611 ms", "visitor loan 2: asks again, denied"]
+LOANS += ["visitor loan 3: got " + FILE, "visitor loan 3: is now changed"]
+LOANS += ["visitor loan 3: left after 309 ms", "visitor loan 3: attach denied"]
+LOANS += ["visitor loan 4: got " + FILE, "visitor old loans: attached 0 times, tried 82"]
+LOANS += ["visitor loan 4: attach granted", "visitor done"]
+
+
+class Loans(unittest.TestCase):
+    def judge(self, *change, extra=()):
+        rows = [row.replace(*change) if change else row for row in LOANS]
+        self.assertTrue(not change or rows != LOANS)
+        values = {**layer2.visit("loans"), "TOKEN": TOKEN}
+        return layer2.judge_loans(log(KERNEL, *by_name(rows), *extra), values)
+
+    def test_good(self):
+        self.assertEqual(self.judge(), [])
+
+    def test_anything_missing_or_said_twice_is_red(self):
+        values = {**layer2.visit("loans"), "TOKEN": TOKEN}
+        for i, row in enumerate(LOANS):
+            for rows in (LOANS[:i] + LOANS[i + 1 :], [*LOANS, row]):
+                with self.subTest(row):
+                    lines = log(KERNEL, *by_name(rows))
+                    self.assertTrue(layer2.judge_loans(lines, values))
+
+    def test_file_that_goes_too_early_or_too_late_is_red(self):
+        for ms, red in ((399, True), (589, True), (590, False), (1100, False), (1101, True)):
+            with self.subTest(ms):
+                self.assertEqual(bool(self.judge("611", str(ms))), red)
+
+    def test_viewer_that_leaves_too_late_tests_nothing(self):
+        self.assertTrue(self.judge("loan 1: left after 309", "loan 1: left after 600"))
+        self.assertTrue(self.judge("loan 3: left after 309", "loan 3: left after 600"))
+
+    def test_old_file_that_can_be_used_is_red(self):
+        self.assertTrue(self.judge("attached 0", "attached 1"))
+        self.assertTrue(self.judge("tried 82", "tried 3"))
+
+    def test_change_that_reaches_the_next_viewer_is_red(self):
+        self.assertTrue(self.judge("loan 4: got " + FILE, "loan 4: got changed"))
+
+    def test_illegal_memory_access_is_red(self):
+        self.assertTrue(self.judge(extra=FAULT[1:]))
+
+
+CROWD = ["lender ready", "reader ready", "visitor ready", "reader got 1 " + FILE]
+CROWD += ["visitor opens 1", "visitor opened 1", "visitor opens 2", "visitor opened 2"]
+CROWD += ["visitor opens 3", "visitor opened 3", "visitor opens 4", "visitor opened 4"]
+CROWD += ["visitor opens 5", "lender turned away: full"]
+CROWD += ["reader got %d %s" % (n, FILE) for n in (2, 3, 4)]
+CROWD += ["reader let go", "lender notice sent", "lender memory freed"]
+CROWD += ["lender user sees: removed", "lender test over"]
+
+
+class Crowd(unittest.TestCase):
+    def judge(self, rows=CROWD, numbers=layer2.MANY, extra=()):
+        values = {**layer2.visit("crowd", numbers), "TOKEN": TOKEN}
+        return layer2.judge_crowd(log(KERNEL, *by_name(rows), *extra), values)
+
+    def test_good(self):
+        self.assertEqual(self.judge(), [])
+
+    def test_no_numbers_left(self):
+        gone = ("visitor opened 3", "visitor opens 4", "visitor opened 4", "visitor opens 5")
+        rows = [row.replace("full", "no numbers left") for row in CROWD if row not in gone]
+        self.assertEqual(self.judge(rows, "3"), [])
+        self.assertTrue(self.judge(rows))
+        self.assertTrue(self.judge(CROWD, "3"))
+
+    def test_anything_missing_is_red(self):
+        for i, row in enumerate(CROWD):
+            if row in ("visitor opens %d" % n for n in range(1, 5)) or " got 1 " in row:
+                continue
+            with self.subTest(row):
+                self.assertTrue(self.judge(CROWD[:i] + CROWD[i + 1 :]))
+
+    def test_viewer_that_is_let_in_all_the_same_is_red(self):
+        self.assertTrue(self.judge([*CROWD, "visitor opened 5"]))
+        self.assertTrue(self.judge([*CROWD, "visitor done"]))
+
+    def test_turned_away_too_early_is_red(self):
+        rows = [row for row in CROWD if "turned" not in row]
+        self.assertTrue(self.judge(["lender turned away: full", *rows]))
+
+    def test_reader_that_sees_something_else_or_crashes_is_red(self):
+        self.assertTrue(self.judge([row.replace("4 " + FILE, "4 a b") for row in CROWD]))
+        self.assertTrue(self.judge(extra=FAULT[1:]))
+
+
 def restart_log(fails="hangs", again=True, **change):
     """A good log. 'change' replaces the number of times something happens."""
     n = {"called": 3, "reads": 20, "late": 3, "between": 0, "early": 0, "own": 28}
+    n["stopped"] = 1 if again else 0
     n.update(change)
     inner = "[init -> inner -> %s] %s"
 
     def say(name, *texts):
         return [inner % (name, text) for text in texts]
 
-    def read(times):
-        return say("reader", *["got 1 " + TOKEN] * times)
+    def read(times, text=FILE):
+        return say("reader", *["got 1 " + text] * times)
 
     calls = [*say("panel", "calls session 1"), *say("lender", "called back")]
     rows = [KERNEL, *say("panel", "ready", "session 1 opened")]
@@ -237,30 +404,74 @@ def restart_log(fails="hangs", again=True, **change):
     rows += calls * n["called"] + read(n["reads"]) + say("lender", fails)
     if fails == "crashes":
         rows += ["Error: illegal WRITE at address 0x10"]
+    if fails == "waits":
+        rows += n.get("asks", [ASKS])
+    rows += say("lender", *n.get("obeys", []))
+    if fails in layer2.WRONG_ORDERS:
+        n["late"] = change.get("late", 1)
+        rows += [inner % ("lender", RED % layer2.WRONG_ORDERS[fails])] * n["stopped"]
     if not again:
+        rows += n.get("fault", []) + say("lender", "notice sent")
         return log(*rows, *read(n["late"]), *say("panel", "test over"))
-    rows += read(n["late"]) + say("panel", "session 1 closed", "session 2 opened")
+    rows += read(n["late"])
+    rows += say("panel", *n.get("sessions", ["session 1 closed", "session 2 opened"]))
     rows += say("lender", "is a later one", "ready") + read(n["between"])
     rows += n.get("fault", []) + say("reader", "ready")
     rows += say("panel", *["calls session 1"] * n.get("dead", 8))
     rows += say("lender", *["called back"] * n["early"])
     rows += [*say("panel", "calls session 2"), *say("lender", "called back")]
-    rows += read(n["own"]) + say("lender", "notice sent") + say("reader", "let go")
+    rows += read(n["own"], n.get("text", LATER)) + say("lender", "notice sent")
+    rows += say("reader", "let go")
     rows += say("lender", "memory freed", "user sees: removed")
     rows += n.get("end", []) + say("panel", "test over")
     return log(*rows)
 
 
+ASKS = '[init -> inner] child "lender" requests resources: ram_quota=1073745920'
+RED = "\x1b[31mError: %s\x1b[0m"
+
+
 class Restart(unittest.TestCase):
-    def judge(self, fails="hangs", heartbeat="yes", **change):
-        values = {**layer2.restart(fails, heartbeat), "TOKEN": TOKEN}
-        lines = restart_log(fails, heartbeat == "yes", **change)
+    def judge(self, fails="hangs", heartbeat="yes", checks="yes", **change):
+        values = {**layer2.restart(fails, heartbeat, checks), "TOKEN": TOKEN}
+        lines = restart_log(fails, heartbeat == checks == "yes", **change)
         return layer2.judge_restart(lines, values)
 
     def test_good(self):
         self.assertEqual(self.judge(), [])
         self.assertEqual(self.judge("crashes"), [])
         self.assertEqual(self.judge(heartbeat="no", late=40), [])
+        self.assertEqual(self.judge("waits"), [])
+        self.assertEqual(self.judge("lends"), [])
+        self.assertEqual(self.judge("copies"), [])
+
+    def test_lender_that_does_not_wait_for_memory_tests_nothing(self):
+        self.assertTrue(self.judge("waits", asks=[]))
+        self.assertTrue(self.judge("hangs", end=[ASKS]))
+
+    def test_wrong_order_that_nobody_sees_is_red(self):
+        for fails in layer2.WRONG_ORDERS:
+            with self.subTest(fails):
+                self.assertTrue(self.judge(fails, stopped=0))
+                self.assertTrue(self.judge(fails, stopped=2))
+
+    def test_wrong_order_that_is_carried_out_is_red(self):
+        self.assertTrue(self.judge("lends", obeys=["lent to viewer 2"]))
+        self.assertTrue(self.judge("copies", obeys=["copied for viewer 2"]))
+
+    def test_reading_after_a_wrong_order_is_red(self):
+        for fails in layer2.WRONG_ORDERS:
+            with self.subTest(fails):
+                self.assertTrue(self.judge(fails, late=2))
+
+    def test_twin_that_does_not_carry_out_the_wrong_order_is_red(self):
+        obeys = {"checks": "no", "late": 40, "obeys": ["lent to viewer 2"]}
+        self.assertEqual(self.judge("lends", **obeys), [])
+        self.assertTrue(self.judge("lends", **{**obeys, "obeys": []}))
+        self.assertTrue(self.judge("lends", **{**obeys, "late": 3}))
+
+    def test_first_session_still_open_when_the_second_comes_is_red(self):
+        self.assertTrue(self.judge(sessions=["session 2 opened", "session 1 closed"]))
 
     def test_wrong_way_to_fail_is_red(self):
         values = {**layer2.restart("crashes"), "TOKEN": TOKEN}
@@ -302,6 +513,16 @@ class Restart(unittest.TestCase):
     def test_other_content_is_red(self):
         values = layer2.restart("hangs")
         self.assertTrue(layer2.judge_restart(restart_log(), values))
+        for text in (*ODD, FILE):  # FILE is what the first lender wrote
+            with self.subTest(text):
+                self.assertTrue(self.judge(text=text))
+
+    def test_twin_that_copies_twice(self):
+        fault = ["Error: illegal READ at address 0x3000"]
+        twin = {"checks": "no", "late": 0, "obeys": ["copied for viewer 2"], "fault": fault}
+        self.assertEqual(self.judge("copies", **twin), [])
+        self.assertTrue(self.judge("copies", **{**twin, "obeys": []}))
+        self.assertTrue(self.judge("copies", **{**twin, "fault": []}))
 
 
 class Intruders(unittest.TestCase):

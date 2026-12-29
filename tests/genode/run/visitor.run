@@ -1,0 +1,27 @@
+# One program is a viewer again and again. VISIT says what it does: with "loans" it is
+# alone with the lender, and with "crowd" the reader already has the file. NUMBERS is
+# how many viewers the lender can give a number.
+
+source [file dirname [info script]]/common.inc
+
+set quick [expr {[given VISIT] == "loans" ? "yes" : "no"}]
+
+set lender [start lender test-lender "
+    + service ROM | label: token | + parent
+    + service Timer | + child timer" "| quick: $quick | numbers: [given NUMBERS]" ROM]
+
+set reader ""
+if {[given VISIT] == "crowd"} {
+	set reader [start reader test-reader "
+    + service ROM | label: loan | + child lender
+    + service Timer | + child timer" "| obey: yes"] }
+
+set visitor [start visitor test-visitor "
+    + service ROM | label: loan | + child lender
+    + service Timer | + child timer" "| visit: [given VISIT]"]
+
+create_boot_directory
+install_genode
+install_text token [given TOKEN]
+install_config "config[parent_provides][start_timer]$lender$reader$visitor\n-\n"
+build_boot_image { test-lender test-reader test-visitor }
