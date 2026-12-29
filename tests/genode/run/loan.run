@@ -1,6 +1,6 @@
 # A file is lent out and taken back. LOAN_REVOKE and READER_OBEY select the case.
 
-source [file dirname [info script]]/skilrum.inc
+source [file dirname [info script]]/common.inc
 
 set lender [start lender test-lender "
     + service ROM | label: token | + parent

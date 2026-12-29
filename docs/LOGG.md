@@ -4,8 +4,8 @@
 
 *Högst tre i Nästa och högst en i Pågår.*
 
-- **Pågår:** P0, miljön. Kvar: godkännande av första pull request, och Sculpt på riktig dator (P0.2) när ThinkPaden finns
-- **Nästa:** F3, köp av dator · P1.1, C++-skal som anropar Rust
+- **Pågår:** P1.1, C++-skal som anropar Rust. Byggt, väntar på godkännande
+- **Nästa:** P1.2, jämför med Genodes eget Rust-stöd · F3, köp av dator. P0.1 med Goa och P0.2 väntar på den
 
 ## Pass
 
@@ -13,6 +13,7 @@
 
 | Datum | Klart | Nästa |
 |---|---|---|
+| 2026-12-29 | P1.1: Rust utan standardbibliotek anropas från C++ på Genodes kärna. Logiken avgör när en fil lånas ut och tas tillbaka, och hur filnamn visas. `./test deep` med mutationer och fuzzning. BR135 och BR190 införda. Byggsystemet uppdaterat till 26.10.1 | Läsa och slå ihop, sedan P1.2 |
 | 2026-12-28 | P0.3 och P0.4: egna program på Genodes egen kärna (Sculpt 26.10.2) i QEMU, bedömda av `./test 2`. *Genode-prov* omkört på 26.10. Nytt fynd: ett program som får öppna egna loggsessioner kan förfalska andras loggrader | Läsa och slå ihop, bestämma byggsystem (BR135), sedan P1.1 |
 | 2026-12-27 | Arbetssättet bestämt. Reglerna i version 2.0. Startfilerna klara | Skapa repona |
 | 2026-12-25 | Reglerna godkända (F4). Startfiler till repot framtagna (F2) | Skapa repot, slå på inställningarna, köp dator (F3) |

@@ -76,12 +76,39 @@ def not_started(lines, expected):
 
 
 def judge_hello(lines, _):
-    problems = not_started(lines, [("init -> hello", "Hello from Skilrum")])
+    problems = not_started(lines, [("init -> hello", "Hello from our own program")])
     problems += [
         "unexpected: " + line.text
         for line in lines
         if re.match(r"(Error|Warning|illegal)", line.text)
     ]
+    return problems
+
+
+SHOWN_NAMES = [
+    "Årsbudget 2027.txt",
+    r"faktura\u{202E}fdp.exe",
+    r"rad\u{D}\u{A}[init -> judge] rad",
+    r"\x{FF}\x{C3}",
+    r"a\u{0}b",
+    "ett allde…",
+    "",
+]
+
+# (event, action, request), with the numbers in boundary/include/logic.h.
+LOAN_STEPS = [(1, 1, 1), (2, 0, 0), (2, 3, 0), (4, 5, 0), (5, 6, 0)]
+LOAN_STEPS += [(1, 1, 2), (3, 4, 0), (1, 1, 3), (6, 2, 0)]
+
+
+def judge_logic(lines, _):
+    """The answers from the Rust logic must be exactly these, in this order."""
+    expected = ["name '{}'".format(name) for name in SHOWN_NAMES]
+    expected += ["event {} action {} request {}".format(*step) for step in LOAN_STEPS]
+    expected += ["damaged, action 6", "done"]
+    problems = not_started(lines, [("init -> logic", "done")])
+    answers = [line.text for line in lines if line.sender == "init -> logic"]
+    if answers != expected:
+        problems.append("expected {}, got {}".format(expected, answers))
     return problems
 
 
@@ -94,7 +121,8 @@ def judge_loan(lines, values):
 
     problems = not_started(
         lines,
-        [(lender, "ready"), (reader, "ready")]
+        [(lender, "ready"), (reader, "ready"), (lender, "wrong answer ignored")]
+        + [(lender, "asked, request 1"), (lender, "lent")]
         + [(lender, "notice sent"), (lender, mark), (lender, "test over")]
         + [(reader, "let go" if obeys else "notice ignored")],
     )
@@ -243,7 +271,10 @@ def scenarios():
     files = {"PUBLIC": secrets.token_hex(16), "SECRET": secrets.token_hex(16)}
 
     def hello_done(lines):
-        return said(lines, "init -> hello", "Hello from Skilrum")
+        return said(lines, "init -> hello", "Hello from our own program")
+
+    def logic_done(lines):
+        return said(lines, "init -> logic", "done")
 
     def loan_done(lines):
         return said(lines, "init -> lender", "test over")
@@ -253,6 +284,7 @@ def scenarios():
 
     return [
         ("hello", "hello", {}, hello_done, judge_hello),
+        ("Rust logic called from C++", "logic", {}, logic_done, judge_logic),
         ("only what is given", "intruder", files, intruders_done, judge_intruders),
         ("loan taken back", "loan", loan("yes", "no"), loan_done, judge_loan),
         ("twin: loan not taken back", "loan", loan("no", "no"), loan_done, judge_loan),
@@ -275,6 +307,12 @@ def steps(folder):
     except genode.Failed as error:
         problems = [str(error)]
     yield "signatures of Genode's files", problems, "", {}
+    if problems:
+        return
+
+    problems, output = attempt(genode.compile_logic)
+    logic = genode.LOGIC / "logic.o"
+    yield "Rust logic", problems, output, {} if problems else {logic.name: genode.sha256(logic)}
     if problems:
         return
 

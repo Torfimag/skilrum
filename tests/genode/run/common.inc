@@ -49,12 +49,13 @@ proc parent_provides { } { return {
 # A program without a config stops at once, so it gets one even if it is empty.
 #
 proc start { name binary {routes ""} {config ""} {provides ""} } {
+	if {$config != ""} { set config " $config" }
 	if {$provides != ""} { set provides "
   + provides | + service $provides" }
 	return "
 + start $name | caps: 120 | ram: 4M
   + binary $binary$provides
-  + config $config
+  + config$config
   + route
     + service ROM | unscoped_label: ld.lib.so | + parent
     + service ROM | unscoped_label: $binary | + parent

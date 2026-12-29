@@ -27,8 +27,10 @@ Here now:
 
 - `test` — runs the checks, see below.
 - `tests/genode/` — test programs that run on Genode's own kernel.
-- `logic/` — rules and decisions in Rust that do not need Genode. Empty
-  until milestone P1.
+- `logic/` — rules and decisions in Rust that do not need Genode.
+- `boundary/` — where C++ calls the logic, with the C++ header. The only
+  Rust with `unsafe`.
+- `tests/boundary/` — random input through that boundary.
 - `tools/` — the conductor, which builds, starts QEMU and judges.
 - `docs/` — the 19 rules (`regler.md`, in Swedish), the log and
   decision records.
@@ -51,6 +53,7 @@ There is nothing to use yet, only checks to run. The target is Sculpt OS
 | Command | Checks | Needs |
 |---|---|---|
 | `./test 1` | Formatting, warnings, tests, dependencies, rule coverage | [rustup](https://rustup.rs), `cargo-deny`, Python 3.9 |
+| `./test deep` | Changes the logic in small ways to see that a test notices, and sends random input through the boundary | As below, and `clang`, `libclang-rt-18-dev`, `cargo-mutants` |
 | `./test 2` | Test programs on Genode's own kernel in QEMU | Ubuntu 24.04 on x86-64, `qemu-system-x86`, `expect`, `libfl2`, Genode's tool chain |
 | `./test 3` | The same on a real computer | Not built. Reports failure, not success |
 
@@ -66,7 +69,8 @@ tools/install_tool_chain
 What `./test 2` shows so far, with small test programs and not the real
 components: a program that is given one file cannot reach its
 neighbour or any other service we try, borrowed memory cannot be read
-after it is taken back, and a program that lets go in time lives on. Each
+after it is taken back, and a program that lets go in time lives on. When
+to lend and take back is decided by the Rust logic. Each
 refusal has a twin with exactly that right, which must succeed.
 
 ## Licence

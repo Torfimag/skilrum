@@ -3,6 +3,7 @@
 Everything from Genode comes from third_party/genode. Nothing is downloaded.
 The kernel, init and the timer are the binaries that Genode Labs has signed.
 Only our own programs are compiled, with Genode's build system and tool chain.
+The Rust logic is compiled with Cargo and linked into them as one object file.
 """
 
 import hashlib
@@ -20,6 +21,15 @@ TREE = LOCKED / "tree"
 OURS = ROOT / "tests" / "genode"
 BUILD = ROOT / "build" / "genode"
 DEPOT = BUILD / "depot"
+
+# The Rust code for Genode is compiled for the same target as the tests in layer 1,
+# so what runs is what was tested. It uses nothing from Linux.
+RUST_TARGET = "x86_64-unknown-linux-gnu"
+LOGIC = ROOT / "build" / "logic"
+LOGIC_FUNCTIONS = ["logic_loan_step", "logic_show_name"]
+
+# What the compiler may ask for without us writing it. Genode has all of them.
+LOGIC_MAY_NEED = {"memcpy", "memmove", "memset", "memcmp"}
 
 # Sculpt OS 26.10.2. Changing a version is a decision (BR111), not maintenance.
 VERSIONS = {
@@ -50,7 +60,7 @@ class Failed(Exception):
     """A command failed. The message is what the reader of the log needs."""
 
 
-def run(command, cwd=ROOT, env=None):
+def run(command, cwd=ROOT, env=None, limit=TIME_LIMIT):
     """Return the output, or raise Failed."""
     try:
         done = subprocess.run(
@@ -60,12 +70,12 @@ def run(command, cwd=ROOT, env=None):
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            timeout=TIME_LIMIT,
+            timeout=limit,
         )
     except FileNotFoundError:
         raise Failed("{} is not installed".format(command[0]))
     except subprocess.TimeoutExpired:
-        raise Failed("{} took over {} s".format(command[0], TIME_LIMIT))
+        raise Failed("{} took over {} s".format(command[0], limit))
     output = done.stdout.decode("utf-8", "replace")
     if done.returncode != 0:
         raise Failed("exit code {}\n{}".format(done.returncode, output))
@@ -142,11 +152,45 @@ def prepare():
     (BUILD / "Makefile").symlink_to(TREE / "tool" / "builddir" / "build.mk")
 
 
+def missing_symbols(nm_output):
+    """Return the undefined names in the output of 'nm --undefined-only'."""
+    return {line.split()[-1] for line in nm_output.splitlines() if " U " in line}
+
+
+def judge_logic_symbols(missing):
+    """Return problems. The logic must not need anything we have not thought of."""
+    problems = []
+    if "the_logic_can_panic" in missing:
+        problems.append("the compiled logic can panic, see boundary/src/lib.rs")
+    unknown = missing - LOGIC_MAY_NEED - {"the_logic_can_panic"}
+    if unknown:
+        problems.append("the logic needs " + ", ".join(sorted(unknown)))
+    return problems
+
+
+def compile_logic():
+    """Compile the Rust logic to one object file with only what is called."""
+    command = ["cargo", "build", "--release", "--locked", "--package", "boundary"]
+    run(command + ["--target", RUST_TARGET, "--target-dir", LOGIC])
+    archive = LOGIC / RUST_TARGET / "release" / "libboundary.a"
+    target = LOGIC / "logic.o"
+    command = [PREFIX + "ld", "--relocatable", "--gc-sections"]
+    for name in LOGIC_FUNCTIONS:
+        command += ["--undefined", name]
+    run(command + ["-o", target, archive])
+    output = run([PREFIX + "nm", "--undefined-only", target])
+    problems = judge_logic_symbols(missing_symbols(output))
+    if problems:
+        raise Failed("\n".join(problems))
+
+
 def compile_programs():
     names = sorted(p.parent.name for p in (OURS / "src" / "test").glob("*/target.mk"))
     if not names:
         raise Failed("no programs found")
-    return run(["make"] + ["test/" + name for name in names], cwd=BUILD)
+    env = {"LOGIC_OBJECT": str(LOGIC / "logic.o")}
+    env["LOGIC_INCLUDE"] = str(ROOT / "boundary" / "include")
+    return run(["make"] + ["test/" + name for name in names], cwd=BUILD, env=env)
 
 
 def boot_image(script, name, values):
@@ -183,6 +227,7 @@ def versions():
     compiler = pathlib.Path(PREFIX + "g++")
     return {
         "genode": "sculpt-26.10.2",
+        "rustc": first_line(["rustc", "--version"]),
         "compiler": first_line([compiler, "--version"]),
         # Tells a tool chain from Genode Labs from one that was built locally.
         "compiler_sha256": sha256(compiler) if compiler.is_file() else "missing",

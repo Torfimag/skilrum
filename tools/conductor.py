@@ -10,6 +10,7 @@ import pathlib
 import re
 import subprocess
 
+import deep
 import genode
 import layer2
 
@@ -166,7 +167,7 @@ def layer_1(_):
         milestone = (ROOT / "docs/milstolpe").read_text(encoding="utf-8").strip()
         tests = find_rule_tests()
         problems = judge_rules(rules, milestone, tests, passed_everywhere)
-        note = "{} of {} rules have a test. Last finished milestone: {}".format(
+        note = "{} of {} rules have a test of the logic. Last finished milestone: {}".format(
             len(set(tests.values()) & set(rules)), len(rules), milestone
         )
     except (OSError, ValueError) as error:
@@ -175,6 +176,8 @@ def layer_1(_):
 
 
 def versions(layer):
+    if layer == "deep":
+        return dict(deep.versions(), python=first_line(["python3", "--version"]))
     if layer == "2":
         return dict(genode.versions(), python=first_line(["python3", "--version"]))
     return {
@@ -184,12 +187,12 @@ def versions(layer):
     }
 
 
-LAYERS = {"1": layer_1, "2": layer2.steps}
+LAYERS = {"1": layer_1, "deep": deep.steps, "2": layer2.steps}
 
 
 def main(arguments):
-    if len(arguments) != 1 or arguments[0] not in ("1", "2", "3"):
-        print("Usage: ./test 1 | 2 | 3")
+    if len(arguments) != 1 or arguments[0] not in ("1", "deep", "2", "3"):
+        print("Usage: ./test 1 | deep | 2 | 3")
         return 2
     layer = arguments[0]
     if layer in NOT_BUILT:
@@ -219,7 +222,7 @@ def main(arguments):
                 print("       - " + problem)
             for line in output.strip().splitlines()[-25:]:
                 print("       | " + line)
-        elif step == "rule coverage":
+        elif step.startswith(("rule coverage", "mutations", "fuzzing")):
             print("       " + output)
         report["steps"].append({"step": step, "problems": problems, "sha256": hashes})
 

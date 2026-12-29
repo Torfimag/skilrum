@@ -2,6 +2,7 @@
 
 import unittest
 
+import genode
 import layer2
 
 SECRET = "5ec4e7" * 5 + "00"
@@ -13,9 +14,14 @@ def log(*rows):
     return layer2.parse("".join(row + "\r\n" for row in rows).encode("utf-8"))
 
 
+START = ["[init -> lender] " + text for text in ("ready", "asked, request 1")]
+START += ["[init -> lender] wrong answer ignored", "[init -> lender] lent"]
+START += ["[init -> reader] ready"]
+
+
 def loan_log(late=(), mark="memory freed", end=(), notice="notice ignored"):
     token = "cd" * 16
-    rows = [KERNEL, "[init -> lender] ready", "[init -> reader] ready"]
+    rows = [KERNEL, *START]
     for n in range(1, 5):
         rows += ["[init -> reader] reads %d" % n, "[init -> reader] got %d %s" % (n, token)]
     rows += ["[init -> lender] notice sent", "[init -> reader] " + notice]
@@ -66,7 +72,7 @@ class Parse(unittest.TestCase):
 
 
 class Hello(unittest.TestCase):
-    good = [KERNEL, "[init -> hello] Hello from Skilrum"]
+    good = [KERNEL, "[init -> hello] Hello from our own program"]
 
     def test_good(self):
         self.assertEqual(layer2.judge_hello(log(*self.good), {}), [])
@@ -75,12 +81,40 @@ class Hello(unittest.TestCase):
         self.assertTrue(layer2.judge_hello([], {}))
 
     def test_wrong_sender_is_red(self):
-        rows = [KERNEL, "[init -> other] Hello from Skilrum"]
+        rows = [KERNEL, "[init -> other] Hello from our own program"]
         self.assertTrue(layer2.judge_hello(log(*rows), {}))
 
     def test_error_from_init_is_red(self):
         rows = self.good + ["[init] \x1b[31mError: no\x1b[0m"]
         self.assertTrue(layer2.judge_hello(log(*rows), {}))
+
+
+class Logic(unittest.TestCase):
+    def judge(self, change=lambda rows: rows):
+        rows = ["name '%s'" % name for name in layer2.SHOWN_NAMES]
+        rows += ["event %d action %d request %d" % step for step in layer2.LOAN_STEPS]
+        rows += ["damaged, action 6", "done"]
+        return layer2.judge_logic(
+            log(KERNEL, *("[init -> logic] " + row for row in change(rows))), {}
+        )
+
+    def test_right_answers_are_green(self):
+        self.assertEqual(self.judge(), [])
+
+    def test_wrong_missing_or_extra_answers_are_red(self):
+        self.assertTrue(self.judge(lambda rows: ["name 'x'"] + rows[1:]))
+        self.assertTrue(self.judge(lambda rows: rows[1:]))
+        self.assertTrue(self.judge(lambda rows: rows[:3] + ["x"] + rows[3:]))
+        self.assertTrue(self.judge(lambda rows: rows[:-1]))
+
+    def test_logic_that_can_panic_is_red(self):
+        output = "                 U memcpy\n                 U the_logic_can_panic\n"
+        missing = genode.missing_symbols(output)
+        self.assertEqual(len(genode.judge_logic_symbols(missing)), 1)
+
+    def test_logic_with_an_unknown_need_is_red(self):
+        self.assertEqual(genode.judge_logic_symbols({"memcpy"}), [])
+        self.assertTrue(genode.judge_logic_symbols({"malloc"}))
 
 
 class Loan(unittest.TestCase):
