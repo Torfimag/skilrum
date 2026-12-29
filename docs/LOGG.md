@@ -4,8 +4,8 @@
 
 *Högst tre i Nästa och högst en i Pågår.*
 
-- **Pågår:** P1.1, C++-skal som anropar Rust. Byggt, väntar på godkännande
-- **Nästa:** P1.2, jämför med Genodes eget Rust-stöd · F3, köp av dator. P0.1 med Goa och P0.2 väntar på den
+- **Pågår:** omstart av en utlånare som slutat fungera, som fast test. Byggt, väntar på godkännande
+- **Nästa:** P1.2, jämför med Genodes eget Rust-stöd · F3, kontrollera datorn när den kommer. P0.1 med Goa och P0.2 väntar på den
 
 ## Pass
 
@@ -13,6 +13,7 @@
 
 | Datum | Klart | Nästa |
 |---|---|---|
+| 2026-12-29 | P1.1 sammanslagen. Omstartsprovet är ett fast test i `./test 2`: utlånaren hänger sig eller kraschar, och en inre `init` startar om den på cirka 0,4 sekunder. Därefter läser ingen, och inget från den första når den andra. Med tvilling | Läsa och slå ihop, sedan P1.2 |
 | 2026-12-29 | P1.1 efter din tredje fråga: vad `Copy` kräver av skalet är nedskrivet, och R6 säger att bara förmedlaren når mappen (2.3). Provat i kopior: en öppen fil i Genode följer namnet och inte filen. `init` startar om en utlånare som hängt sig eller kraschat på 0,7–0,8 sekunder, och inget från den gamla når den nya | Läsa och slå ihop, sedan omstartsprovet som fast test och P1.2 |
 | 2026-12-29 | P1.1 efter din andra granskning: filväljaren måste kvittera att den är stängd, logiken beställer kopian, och numren får aldrig lämna förmedlaren. `show` svarar helt, avkortat eller inget, och R8 säger att ett avkortat namn inte går att välja (2.2). Nya fasta tester: två processorkärnor, och Genodes eget typsnitt | Läsa och slå ihop, sedan P1.2 |
 | 2026-12-29 | P1.1 efter granskning av `loan.rs` och `name.rs`: logiken skiljer visarna åt, alla svar bär nummer, frigjort minne kvitteras och tidsgränsen ligger i logiken. Kortare teckenlista, eftersom Genodes typsnitt saknar 108 av de tecken som visades. Nytt fynd: en läsare kan läsa vidare om utlånaren kraschar, eget test i P3.4 | Läsa och slå ihop, sedan P1.2 |

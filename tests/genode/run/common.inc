@@ -75,3 +75,24 @@ proc start_timer { } { return [start timer timer "
 # how many processor cores init may place programs on
 proc affinity_space { cores } { return "
 + affinity-space | width: $cores | height: 1" }
+
+#
+# Start an init with a configuration of its own. It gets what its programs need and
+# no more: the ROM modules in 'modules', and one log session for each program in
+# 'programs', named after it. A new name would let a program write in the name of
+# another.
+#
+proc start_init { name config modules programs } {
+	set routes ""
+	foreach module $modules { append routes "
+    + service ROM | label_last: $module | + parent" }
+	foreach program $programs { append routes "
+    + service LOG | label: $program | + parent" }
+	regsub -all {\n} $config "\n    " config
+	set result [start $name init "
+    + service ROM | label_last: ld.lib.so | + parent$routes
+    + service Timer | + child timer" $config]
+	# only its own quota, which comes first, and not those of its programs
+	regsub {caps: 120 \| ram: 4M} $result "caps: 1000 | ram: 32M" result
+	return $result
+}
