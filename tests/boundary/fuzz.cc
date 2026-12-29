@@ -133,9 +133,10 @@ static std::string read_back(std::string const &text)
 			i++;
 
 		} else {
-			/* the only other signs allowed are U+00C0 to U+017F */
-			CHECK(c >= 0xc3 && c <= 0xc5 && i + 1 < text.size());
-			CHECK(((unsigned char)text[i + 1] & 0xc0) == 0x80);
+			/* the only other signs allowed are the letters from U+00C0 to U+00FF */
+			CHECK(c == 0xc3 && i + 1 < text.size());
+			unsigned char const next = text[i + 1];
+			CHECK(next >= 0x80 && next <= 0xbf && next != 0x97 && next != 0xb7);
 			name += text.substr(i, 2);
 			i += 2;
 			space = false;
@@ -176,69 +177,88 @@ static void check_name(std::string const &name, size_t out_length)
  * Loans
  */
 
+static bool operator == (Logic::Id const &a, Logic::Id const &b) {
+	return a.viewer == b.viewer && a.request == b.request; }
+
+
 static void check_loan(uint8_t const *data, size_t size)
 {
 	using namespace Logic;
 
+	enum { FREE, ASKED, LENT, CLOSING, FREEING } now = FREE;
+
 	Loan     loan { };
-	unsigned asked = 0;        /* the last number that was given out */
-	bool     open = false, lent = false, closing = false, ended = false;
+	Id       current { };      /* the last request that was given a number */
+	bool     ended = false;
 
 	/* sometimes start close to the last number there is */
-	if (size && data[0] & 1) loan.request = asked = ~0u - 2;
+	if (size && data[0] & 1) loan.now.request = current.request = ~0u - 2;
 
 	for (size_t i = 1; i + 1 < size; i += 2) {
 
-		if (data[i] == 0xff) loan.stage = 4u + data[i + 1];
-		bool const damaged = loan.stage > 3;
+		/* the shell's memory is damaged so that it cannot be right */
+		bool const damaged = data[i] >= 0xfc;
+		switch (data[i]) {
+		case 0xfc: loan = { .stage = 5u + data[i + 1], .now = current };         break;
+		case 0xfd: loan = { .stage = 1u + data[i + 1] % 4, .now = { 0, 7 } };    break;
+		case 0xfe: loan = { .stage = 1u + data[i + 1] % 4, .now = { 7, 0 } };    break;
+		case 0xff: loan = { .stage = 0, .now = { 1u + data[i + 1], 7 } };        break;
+		default: break;
+		}
 
-		Event const event = Event(data[i] % 8);   /* 0 and 7 do not exist */
+		Event const event = Event(data[i] % 9);   /* 0 and 8 do not exist */
 
-		unsigned const numbers[] { asked, asked - 1, asked + 1, 0, ~0u, data[i + 1] };
-		unsigned const number = numbers[data[i + 1] % 6];
-		bool     const right  = number == asked;
+		unsigned const viewers[]  { current.viewer, 1, 2, 0, ~0u };
+		unsigned const requests[] { current.request, current.request - 1,
+		                            current.request + 1, 0, ~0u, data[i + 1] };
+		Id   const id    { viewers[data[i + 1] / 6 % 5], requests[data[i + 1] % 6] };
+		bool const right = id == current;
+		bool const its   = id.viewer == current.viewer;
 
-		Step const step = logic_loan_step(loan, event, number);
+		Step const step = logic_loan_step(loan, event, id);
 		loan = step.loan;
-		CHECK(loan.stage <= 3 && unsigned(step.action) <= 6);
 
 		if (damaged) {
-			CHECK(step.action == Action::FREE);
-			open = lent = closing = false;
-			ended = true;
-			asked = loan.request;
+			CHECK(step.action == Action::FREE && step.id == Id { });
+			now     = FREE;
+			current = { 0, ~0u };
+			ended   = true;
 			continue;
 		}
 
-		bool const lends = open && event == Event::CONFIRM && right;
-		bool const frees = lent && (event == Event::VIEWER_GONE
-		                        || (closing && event == Event::TIME_UP && right));
+		Action expected = Action::NOTHING;
+		Id     about    = current;
 
-		CHECK((step.action == Action::LEND)   == lends);
-		CHECK((step.action == Action::FREE)   == frees);
-		CHECK((step.action == Action::NOTIFY) == (lent && !closing && event == Event::TAKE_BACK));
-		CHECK(step.action == Action::OPEN_PICKER || step.request == 0);
-		CHECK(!(ended && (lends || step.action == Action::OPEN_PICKER)));
-
-		switch (step.action) {
-		case Action::OPEN_PICKER:
-			CHECK(event == Event::ASK && !open && !lent && step.request > asked);
-			asked = step.request;
-			open  = true;
-			break;
-		case Action::REFUSE:
-			CHECK((open && event == Event::DECLINE && right)
-			   || (event == Event::ASK && !open && !lent && asked == ~0u));
-			open = false;
-			break;
-		case Action::CLOSE_PICKER: CHECK(open && event == Event::VIEWER_GONE); open = false; break;
-		case Action::LEND:         open = false; lent = true; break;
-		case Action::NOTIFY:       closing = true; break;
-		case Action::FREE:         lent = closing = false; break;
-		case Action::NOTHING:      break;
+		if (event == Event::ASK) {
+			if (now == FREE && id.viewer && current.request != ~0u) {
+				CHECK(!ended);
+				current  = about = { id.viewer, current.request + 1 };
+				expected = Action::OPEN_PICKER;
+				now      = ASKED;
+			} else {
+				expected = Action::REFUSE;
+				about    = { id.viewer, 0 };
+			}
 		}
-		if (event == Event::VIEWER_GONE) CHECK(!open && !lent);
+		else if (event == Event::CONFIRM && now == ASKED && right) {
+			expected = Action::LEND;         now = LENT; }
+		else if (event == Event::DECLINE && now == ASKED && right) {
+			expected = Action::REFUSE;       now = FREE; }
+		else if (event == Event::VIEWER_GONE && now == ASKED && its) {
+			expected = Action::CLOSE_PICKER; now = FREE; }
+		else if (event == Event::TAKE_BACK && now == LENT && right) {
+			expected = Action::NOTIFY;       now = CLOSING; }
+		else if ((event == Event::VIEWER_GONE && its && (now == LENT || now == CLOSING))
+		      || (event == Event::TIME_UP   && right && now == CLOSING)
+		      || (event == Event::TAKE_BACK && right && now == CLOSING)) {
+			expected = Action::FREE;         now = FREEING; }
+		else if (event == Event::FREED && now == FREEING && right) {
+			expected = Action::SHOW_REMOVED; now = FREE; }
+
+		CHECK(step.action == expected);
+		CHECK(step.id == (expected == Action::NOTHING ? Id { } : about));
 	}
+	CHECK(logic_time_to_let_go_ms() <= 1000);
 }
 
 

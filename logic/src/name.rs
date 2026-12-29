@@ -3,7 +3,11 @@
 //! A character is shown as it is only if it is on a short list. Everything else
 //! becomes a code: `\u{202E}` for a character, `\x{FF}` for a byte that is not
 //! text. The backslash itself is a code too, so a name cannot imitate one, and
-//! two different names never look the same unless they are cut.
+//! two different names never give the same text unless they are cut.
+//!
+//! The text can still be hard to read right. `0` and `O`, or `1`, `l` and `I`, are
+//! told apart only by a font that draws them differently, so the choice of font
+//! is a part of the protection.
 
 /// Ends a name that did not fit. It is not on the list of characters shown as
 /// they are, so a name that contains it cannot pass for a cut one.
@@ -34,7 +38,7 @@ pub fn show(name: &[u8], out: &mut [u8]) -> usize {
             let fits = if is_plain(c) && !hidden_space {
                 line.add(c.encode_utf8(&mut [0; 4]).as_bytes())
             } else {
-                line.add_code(b'u', c.into())
+                line.add_code(Code::Character(c))
             };
             if !fits {
                 return line.cut();
@@ -43,7 +47,7 @@ pub fn show(name: &[u8], out: &mut [u8]) -> usize {
         for byte in chunk.invalid() {
             left = left.saturating_sub(1);
             after_space = false;
-            if !line.add_code(b'x', (*byte).into()) {
+            if !line.add_code(Code::Byte(*byte)) {
                 return line.cut();
             }
         }
@@ -51,16 +55,42 @@ pub fn show(name: &[u8], out: &mut [u8]) -> usize {
     line.length
 }
 
-/// Letters, digits and signs that the standard font has and that are hard to
-/// mistake for something else: ASCII and the Latin letters of Europe.
+/// Whether a character can be shown as it is.
+///
+/// The list is short on purpose. It holds printable ASCII and the Latin letters
+/// up to `ÿ`, which are enough for the Nordic and most of the western languages,
+/// Icelandic among them. A character may be on it only if
+/// - it can be seen and does not affect the ones around it, and
+/// - Genode's font (Bitstream Vera) has it, as rule R8 demands.
+///
+/// The next letters, `Ā` to `ſ`, are therefore not here. The font lacks 108 of
+/// those 128, and some that it has cannot be told from a letter in the list, such
+/// as `ı`. `×` and `÷` are signs, not letters, and `×` looks like an x.
 fn is_plain(c: char) -> bool {
-    matches!(c, ' '..='~' | 'À'..='ſ') && c != '\\'
+    matches!(c, ' '..='~' | 'À'..='ÿ') && !matches!(c, '\\' | '×' | '÷')
+}
+
+/// Something that is not shown as it is.
+enum Code {
+    /// `\u{…}`
+    Character(char),
+    /// `\x{…}`, for a byte that is not text.
+    Byte(u8),
 }
 
 struct Line<'a> {
     out: &'a mut [u8],
     length: usize,
-    /// The last place where the mark of a cut name still fits.
+    /// Where the name ends if it has to be cut: as far on as possible, but so that
+    /// `CUT` still fits after it.
+    ///
+    /// It is known only afterwards that a name does not fit, and by then there may
+    /// be no room for the mark. So `add` moves this place on as long as there is.
+    /// Always true:
+    /// - It lies between two whole pieces, never inside a character or a code.
+    /// - `cut_at <= length`, so everything before it has been written.
+    /// - `CUT` fits here, except when `out` is shorter than `CUT`. Then it is 0,
+    ///   and `cut` shows nothing.
     cut_at: usize,
 }
 
@@ -83,35 +113,32 @@ impl Line<'_> {
         true
     }
 
-    /// Adds `\u{…}` or `\x{…}` with the number in hexadecimal.
-    fn add_code(&mut self, kind: u8, number: u32) -> bool {
-        let mut code = [0; LONGEST_CODE];
-        let mut line = Line {
-            out: &mut code,
-            length: 0,
-            cut_at: 0,
+    /// Adds the code, or nothing if it does not fit.
+    ///
+    /// Nothing about the input is taken for granted. The type allows no other kind
+    /// and no number above 10FFFF. The compiler proves the assertion: if it could
+    /// fail there would be a panic left in the program, and then `./test 2` is red.
+    fn add_code(&mut self, code: Code) -> bool {
+        let (kind, number) = match code {
+            Code::Character(c) => (b'u', c),
+            Code::Byte(byte) => (b'x', char::from(byte)),
         };
-        line.add(&[b'\\', kind, b'{']);
-        let mut started = false;
-        for shift in [20, 16, 12, 8, 4, 0] {
-            let digit = (number >> shift) & 0xF;
-            started |= digit != 0 || shift == 0;
-            if started {
-                line.add(&[hex(digit)]);
-            }
+        let signs = number.escape_unicode(); // for example \u{202e}
+        let length = signs.len();
+        assert!(length <= LONGEST_CODE);
+
+        let mut text = [0; LONGEST_CODE];
+        for (place, sign) in text.iter_mut().zip(signs) {
+            *place = sign.to_ascii_uppercase() as u8;
         }
-        line.add(b"}");
-        let length = line.length;
-        code.get(..length).is_some_and(|code| self.add(code))
+        text[1] = kind;
+        text.get(..length).is_some_and(|text| self.add(text))
     }
 
-    /// Goes back to where the mark fits, and adds it.
+    /// Goes back to `cut_at` and adds the mark. Returns the length, or 0 if there is
+    /// no room for the mark at all.
     fn cut(&mut self) -> usize {
         self.length = self.cut_at;
         if self.add(CUT) { self.length } else { 0 }
     }
-}
-
-fn hex(digit: u32) -> u8 {
-    *b"0123456789ABCDEF".get(digit as usize).unwrap_or(&b'?')
 }

@@ -90,48 +90,57 @@ SHOWN_NAMES = [
     r"faktura\u{202E}fdp.exe",
     r"rad\u{D}\u{A}[init -> judge] rad",
     r"\x{FF}\x{C3}",
+    r"\u{141}ód\u{17A} 2\u{D7}4",
     r"a\u{0}b",
     "ett allde…",
     "",
 ]
 
-# (event, action, request), with the numbers in boundary/include/logic.h.
-LOAN_STEPS = [(1, 1, 1), (2, 0, 0), (2, 3, 0), (4, 5, 0), (5, 6, 0)]
-LOAN_STEPS += [(1, 1, 2), (3, 4, 0), (1, 1, 3), (6, 2, 0)]
+# (event, action, viewer, request), with the numbers in boundary/include/logic.h.
+LOAN_STEPS = [(1, 1, 5, 1), (2, 0, 0, 0), (2, 0, 0, 0), (1, 4, 6, 0), (2, 3, 5, 1)]
+LOAN_STEPS += [(7, 0, 0, 0), (4, 0, 0, 0), (4, 5, 5, 1), (5, 6, 5, 1), (1, 4, 6, 0)]
+LOAN_STEPS += [(6, 7, 5, 1), (1, 1, 6, 2), (3, 4, 6, 2), (1, 1, 7, 3), (7, 2, 7, 3)]
+LOGIC_ANSWERS = ["name '{}'".format(name) for name in SHOWN_NAMES]
+LOGIC_ANSWERS += [
+    "event {} action {} viewer {} request {}".format(*step) for step in LOAN_STEPS
+]
+LOGIC_ANSWERS += ["damaged, action 6", "time to let go: 500 ms", "done"]
 
 
 def judge_logic(lines, _):
     """The answers from the Rust logic must be exactly these, in this order."""
-    expected = ["name '{}'".format(name) for name in SHOWN_NAMES]
-    expected += ["event {} action {} request {}".format(*step) for step in LOAN_STEPS]
-    expected += ["damaged, action 6", "done"]
     problems = not_started(lines, [("init -> logic", "done")])
     answers = [line.text for line in lines if line.sender == "init -> logic"]
-    if answers != expected:
-        problems.append("expected {}, got {}".format(expected, answers))
+    if answers != LOGIC_ANSWERS:
+        problems.append("expected {}, got {}".format(LOGIC_ANSWERS, answers))
     return problems
 
 
 def judge_loan(lines, values):
     """Judge one loan. The lender, which is trusted, says when the memory is gone."""
-    lender, reader = "init -> lender", "init -> reader"
+    lender, reader, outsider = "init -> lender", "init -> reader", "init -> outsider"
     revoked = values["LOAN_REVOKE"] == "yes"
+    to_anyone = values["LOAN_TO_ANYONE"] == "yes"
     obeys = values["READER_OBEY"] == "yes"
     mark = "memory freed" if revoked else "memory kept"
 
     problems = not_started(
         lines,
-        [(lender, "ready"), (reader, "ready"), (lender, "wrong answer ignored")]
-        + [(lender, "asked, request 1"), (lender, "lent")]
+        [(lender, "ready"), (reader, "ready"), (outsider, "ready")]
+        + [(lender, "viewer 1 asked, request 1"), (lender, "wrong answers ignored")]
+        + [(lender, "lent to viewer 1"), (lender, "viewer 2 refused")]
+        + [(outsider, "got " + (values["TOKEN"] if to_anyone else "nothing"))]
+        + [(outsider, "left")]
         + [(lender, "notice sent"), (lender, mark), (lender, "test over")]
         + [(reader, "let go" if obeys else "notice ignored")],
     )
     if problems:
         return problems
     end = said(lines, lender, mark)[0]
+    left = said(lines, outsider, "left")[0]
 
     begun = {}  # number of the read: position of the line written before it
-    before = after = 0
+    before = after = undisturbed = 0
     for i, line in enumerate(lines):
         if line.sender != reader:
             continue
@@ -142,6 +151,7 @@ def judge_loan(lines, values):
         if match and match.group(1) in begun and match.group(2) == values["TOKEN"]:
             if begun[match.group(1)] < end:
                 before += 1
+                undisturbed += begun[match.group(1)] > left
             else:
                 after += 1
     crashes = faults(lines)
@@ -153,6 +163,12 @@ def judge_loan(lines, values):
 
     if before < 3:
         problems.append("only {} good reads while the file was lent".format(before))
+    if undisturbed < 3:
+        problems.append("the reader lost the file when another viewer left")
+    # Until the memory is gone the user must not be told that it is.
+    removed = said(lines, lender, "user sees: removed")
+    if len(removed) != revoked or any(i < end for i in removed):
+        problems.append("the user was not told at the right time that the file is removed")
     if revoked and after:
         problems.append("{} reads succeeded after the memory was freed".format(after))
     if not revoked and not obeys and after < 3:
@@ -262,8 +278,9 @@ def boot(image, finished, limit=BOOT_LIMIT):
     return log, problems
 
 
-def loan(revoke, obey):
-    return {"LOAN_REVOKE": revoke, "READER_OBEY": obey, "TOKEN": secrets.token_hex(16)}
+def loan(revoke, obey, to_anyone="no"):
+    values = {"LOAN_REVOKE": revoke, "READER_OBEY": obey, "LOAN_TO_ANYONE": to_anyone}
+    return {**values, "TOKEN": secrets.token_hex(16)}
 
 
 def scenarios():
@@ -289,6 +306,7 @@ def scenarios():
         ("loan taken back", "loan", loan("yes", "no"), loan_done, judge_loan),
         ("twin: loan not taken back", "loan", loan("no", "no"), loan_done, judge_loan),
         ("loan taken back, reader obeys", "loan", loan("yes", "yes"), loan_done, judge_loan),
+        ("twin: loan given to anyone", "loan", loan("yes", "no", "yes"), loan_done, judge_loan),
     ]
 
 

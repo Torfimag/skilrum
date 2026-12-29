@@ -6,15 +6,23 @@
 
 #![cfg_attr(not(test), no_std)]
 
-use logic::loan::{Action, Event, Loan};
+use logic::loan::{Action, Event, Id, Loan, TIME_TO_LET_GO_MS};
 use logic::name;
+
+/// Which viewer and request. Same layout as `Logic::Id` in `logic.h`.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RawId {
+    pub viewer: u32,
+    pub request: u32,
+}
 
 /// The loan as the shell keeps it. Same layout as `Logic::Loan` in `logic.h`.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct RawLoan {
     pub stage: u32,
-    pub request: u32,
+    pub now: RawId,
 }
 
 /// The new loan and what to do. Same layout as `Logic::Step` in `logic.h`.
@@ -23,25 +31,41 @@ pub struct RawLoan {
 pub struct RawStep {
     pub loan: RawLoan,
     pub action: u32,
-    /// The number to open the picker for, otherwise 0.
-    pub request: u32,
+    /// Which viewer and request the action is about.
+    pub id: RawId,
+}
+
+impl From<RawId> for Id {
+    fn from(RawId { viewer, request }: RawId) -> Self {
+        Self { viewer, request }
+    }
+}
+
+impl From<Id> for RawId {
+    fn from(Id { viewer, request }: Id) -> Self {
+        Self { viewer, request }
+    }
 }
 
 /// Everything is passed by value, so there is no pointer that can be wrong.
 // SAFETY: no other function in the program has this name.
 #[unsafe(no_mangle)]
-pub extern "C" fn logic_loan_step(loan: RawLoan, event: u32, request: u32) -> RawStep {
-    let Some(mut state) = Loan::from_raw(loan.stage, loan.request) else {
-        // The shell's memory is damaged. Take the file back and grant nothing more.
-        return raw_step(Loan::ENDED, Action::Free);
+pub extern "C" fn logic_loan_step(loan: RawLoan, event: u32, id: RawId) -> RawStep {
+    let Some(mut state) = Loan::from_raw(loan.stage, loan.now.into()) else {
+        // The shell's memory is damaged. Take back what is lent, whoever has it,
+        // and grant nothing more.
+        return raw_step(Loan::ENDED, Action::Free(Id::default()));
     };
+    let viewer = id.viewer;
+    let id = id.into();
     let event = match event {
-        1 => Event::Ask,
-        2 => Event::Confirm(request),
-        3 => Event::Decline(request),
-        4 => Event::TakeBack,
-        5 => Event::TimeUp(request),
-        6 => Event::ViewerGone,
+        1 => Event::Ask { viewer },
+        2 => Event::Confirm(id),
+        3 => Event::Decline(id),
+        4 => Event::TakeBack(id),
+        5 => Event::TimeUp(id),
+        6 => Event::Freed(id),
+        7 => Event::ViewerGone { viewer },
         _ => return raw_step(state, Action::Nothing),
     };
     let action = state.step(event);
@@ -49,21 +73,32 @@ pub extern "C" fn logic_loan_step(loan: RawLoan, event: u32, request: u32) -> Ra
 }
 
 fn raw_step(loan: Loan, action: Action) -> RawStep {
-    let (stage, request) = loan.to_raw();
-    let (action, number) = match action {
-        Action::Nothing => (0, 0),
-        Action::OpenPicker(number) => (1, number),
-        Action::ClosePicker => (2, 0),
-        Action::Lend => (3, 0),
-        Action::Refuse => (4, 0),
-        Action::Notify => (5, 0),
-        Action::Free => (6, 0),
+    let (stage, now) = loan.to_raw();
+    let (action, id) = match action {
+        Action::Nothing => (0, Id::default()),
+        Action::OpenPicker(id) => (1, id),
+        Action::ClosePicker(id) => (2, id),
+        Action::Lend(id) => (3, id),
+        Action::Refuse(id) => (4, id),
+        Action::Notify(id) => (5, id),
+        Action::Free(id) => (6, id),
+        Action::ShowRemoved(id) => (7, id),
     };
     RawStep {
-        loan: RawLoan { stage, request },
+        loan: RawLoan {
+            stage,
+            now: now.into(),
+        },
         action,
-        request: number,
+        id: id.into(),
     }
+}
+
+/// See `logic::loan::TIME_TO_LET_GO_MS`.
+// SAFETY: no other function in the program has this name.
+#[unsafe(no_mangle)]
+pub extern "C" fn logic_time_to_let_go_ms() -> u32 {
+    TIME_TO_LET_GO_MS
 }
 
 /// See `logic::name::show`. Returns 0 if a pointer is null.

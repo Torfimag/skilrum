@@ -1,7 +1,12 @@
 use super::*;
 
-fn step(loan: RawLoan, event: u32, request: u32) -> RawStep {
-    logic_loan_step(loan, event, request)
+const NONE: RawId = RawId {
+    viewer: 0,
+    request: 0,
+};
+
+fn id(viewer: u32, request: u32) -> RawId {
+    RawId { viewer, request }
 }
 
 fn show(name: &[u8], out: &mut [u8]) -> usize {
@@ -39,6 +44,7 @@ fn header_and_rust_use_the_same_numbers() {
                 "DECLINE",
                 "TAKE_BACK",
                 "TIME_UP",
+                "FREED",
                 "VIEWER_GONE"
             ],
             1
@@ -54,7 +60,8 @@ fn header_and_rust_use_the_same_numbers() {
                 "LEND",
                 "REFUSE",
                 "NOTIFY",
-                "FREE"
+                "FREE",
+                "SHOW_REMOVED"
             ],
             0
         )
@@ -63,72 +70,84 @@ fn header_and_rust_use_the_same_numbers() {
 
 #[test]
 fn layout_is_what_the_header_says() {
-    assert_eq!(size_of::<RawLoan>(), 8);
-    assert_eq!(size_of::<RawStep>(), 16);
+    assert_eq!(size_of::<RawLoan>(), 12);
+    assert_eq!(size_of::<RawStep>(), 24);
 }
 
-/// Each event and each action, with its number.
+/// Each event and each action, with its number and who it is about.
 #[test]
 fn events_and_actions_have_the_right_numbers() {
-    let start = RawLoan {
-        stage: 0,
-        request: 0,
-    };
-    let run = |events: &[(u32, u32)]| {
-        let mut last = RawStep {
-            loan: start,
-            action: 99,
-            request: 99,
+    // Runs the events and gives the last action, its id and the state.
+    let run = |events: &[(u32, RawId)]| {
+        let mut loan = RawLoan {
+            stage: 0,
+            now: NONE,
         };
-        for &(event, request) in events {
-            last = step(last.loan, event, request);
+        let mut last = (99, NONE, 99, NONE);
+        for &(event, about) in events {
+            let step = logic_loan_step(loan, event, about);
+            loan = step.loan;
+            last = (step.action, step.id, loan.stage, loan.now);
         }
-        (
-            last.action,
-            last.request,
-            last.loan.stage,
-            last.loan.request,
-        )
+        last
     };
-    assert_eq!(run(&[(1, 0)]), (1, 1, 1, 1));
-    assert_eq!(run(&[(1, 0), (6, 0)]), (2, 0, 0, 1));
-    assert_eq!(run(&[(1, 0), (2, 1)]), (3, 0, 2, 1));
-    assert_eq!(run(&[(1, 0), (3, 1)]), (4, 0, 0, 1));
-    assert_eq!(run(&[(1, 0), (2, 1), (4, 0)]), (5, 0, 3, 1));
-    assert_eq!(run(&[(1, 0), (2, 1), (4, 0), (5, 1)]), (6, 0, 0, 1));
-    assert_eq!(run(&[(1, 0), (2, 7)]), (0, 0, 1, 1));
-}
+    let (ask, a, idle) = ((1, id(9, 0)), id(9, 1), id(0, 1));
+    let (confirm, take_back) = ((2, a), (4, a));
+    let (time_up, freed, gone) = ((5, a), (6, a), (7, id(9, 0)));
 
-#[test]
-fn an_unknown_event_changes_nothing() {
-    let lent = RawLoan {
-        stage: 2,
-        request: 5,
-    };
-    for event in [0, 7, u32::MAX] {
-        assert_eq!(
-            step(lent, event, 5),
-            RawStep {
-                loan: lent,
-                action: 0,
-                request: 0
-            }
-        );
+    assert_eq!(run(&[ask]), (1, a, 1, a));
+    assert_eq!(run(&[ask, gone]), (2, a, 0, idle));
+    assert_eq!(run(&[ask, confirm]), (3, a, 2, a));
+    assert_eq!(run(&[ask, (3, a)]), (4, a, 0, idle));
+    assert_eq!(run(&[ask, (1, id(8, 5))]), (4, id(8, 0), 1, a));
+    assert_eq!(run(&[ask, confirm, take_back]), (5, a, 3, a));
+    assert_eq!(run(&[ask, confirm, take_back, time_up]), (6, a, 4, a));
+    assert_eq!(
+        run(&[ask, confirm, take_back, time_up, freed]),
+        (7, a, 0, idle)
+    );
+    for wrong in [id(9, 2), id(8, 1)] {
+        assert_eq!(run(&[ask, (2, wrong)]), (0, NONE, 1, a));
+        assert_eq!(run(&[ask, confirm, (4, wrong)]), (0, NONE, 2, a));
     }
 }
 
 #[test]
+fn r10_the_time_limit_reaches_the_shell() {
+    assert_eq!(logic_time_to_let_go_ms(), 500);
+}
+
+#[test]
+fn an_unknown_event_changes_nothing() {
+    let loan = RawLoan {
+        stage: 2,
+        now: id(9, 5),
+    };
+    for event in [0, 8, u32::MAX] {
+        let expected = RawStep {
+            loan,
+            action: 0,
+            id: NONE,
+        };
+        assert_eq!(logic_loan_step(loan, event, id(9, 5)), expected);
+    }
+}
+
+/// Also when the numbers are such that the event would have lent the file.
+#[test]
 fn r14_a_damaged_loan_is_freed_and_ended() {
-    let damaged = step(
-        RawLoan {
-            stage: 4,
-            request: 5,
-        },
-        4,
-        0,
-    );
-    assert_eq!(damaged.action, 6);
-    assert_eq!(step(damaged.loan, 1, 0).action, 4);
+    for (stage, now) in [
+        (5, id(9, 5)),
+        (1, NONE),
+        (1, id(9, 0)),
+        (1, id(0, 5)),
+        (0, id(9, 5)),
+    ] {
+        let damaged = logic_loan_step(RawLoan { stage, now }, 2, now);
+        assert_eq!((damaged.action, damaged.id), (6, NONE));
+        let next = logic_loan_step(damaged.loan, 1, id(9, 0));
+        assert_eq!((next.action, next.id), (4, id(9, 0)));
+    }
 }
 
 #[test]

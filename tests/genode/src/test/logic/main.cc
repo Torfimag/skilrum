@@ -33,29 +33,38 @@ namespace {
 	{
 		using Logic::Event;
 
-		struct { Event event; unsigned request; } const events[] {
-			{ Event::ASK,         0 },
-			{ Event::CONFIRM,     7 },   /* not the number that was given */
-			{ Event::CONFIRM,     1 },
-			{ Event::TAKE_BACK,   0 },
-			{ Event::TIME_UP,     1 },
-			{ Event::ASK,         0 },
-			{ Event::DECLINE,     2 },
-			{ Event::ASK,         0 },
-			{ Event::VIEWER_GONE, 0 },
+		struct { Event event; Logic::Id id; } const events[] {
+			{ Event::ASK,         { 5, 0 } },
+			{ Event::CONFIRM,     { 5, 7 } },   /* not the number that was given  */
+			{ Event::CONFIRM,     { 6, 1 } },   /* not the viewer that asked      */
+			{ Event::ASK,         { 6, 0 } },   /* one at a time                  */
+			{ Event::CONFIRM,     { 5, 1 } },
+			{ Event::VIEWER_GONE, { 6, 0 } },   /* not the one that has the file  */
+			{ Event::TAKE_BACK,   { 5, 0 } },   /* a click meant for another file */
+			{ Event::TAKE_BACK,   { 5, 1 } },
+			{ Event::TIME_UP,     { 5, 1 } },
+			{ Event::ASK,         { 6, 0 } },   /* the memory is not freed yet    */
+			{ Event::FREED,       { 5, 1 } },
+			{ Event::ASK,         { 6, 0 } },
+			{ Event::DECLINE,     { 6, 2 } },
+			{ Event::ASK,         { 7, 0 } },
+			{ Event::VIEWER_GONE, { 7, 0 } },
 		};
 
 		Logic::Loan loan { };
 		for (auto const &e : events) {
-			Logic::Step const step = Logic::logic_loan_step(loan, e.event, e.request);
+			Logic::Step const step = Logic::logic_loan_step(loan, e.event, e.id);
 			loan = step.loan;
 			log("event ", unsigned(e.event), " action ", unsigned(step.action),
-			    " request ", step.request);
+			    " viewer ", step.id.viewer, " request ", step.id.request);
 		}
 
-		Logic::Loan const damaged { .stage = 77, .request = 1 };
+		/* asked, but nobody did */
+		Logic::Loan const damaged { .stage = 1, .now = { 0, 0 } };
 		log("damaged, action ",
-		    unsigned(Logic::logic_loan_step(damaged, Event::ASK, 0).action));
+		    unsigned(Logic::logic_loan_step(damaged, Event::CONFIRM, { 0, 0 }).action));
+
+		log("time to let go: ", Logic::logic_time_to_let_go_ms(), " ms");
 	}
 }
 
@@ -66,6 +75,7 @@ void Component::construct(Genode::Env &)
 	show<1024>("faktura\u202efdp.exe");
 	show<1024>("rad\r\n[init -> judge] rad");
 	show<1024>("\xff\xc3");
+	show<1024>("\u0141\u00f3d\u017a 2\u00d74");
 	show<1024>("a\0b");
 	show<  12>("ett alldeles f\u00f6r l\u00e5ngt namn.txt");
 	show<   2>("abc");

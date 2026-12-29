@@ -12,37 +12,55 @@
 
 namespace Logic {
 
+	/*
+	 * Which viewer and which request something is about.
+	 *
+	 * The shell gives each session with a viewer a new number, from 1 and up,
+	 * and never uses one again. A viewer must not be able to choose it. The
+	 * logic numbers the requests.
+	 */
+	struct Id { unsigned viewer, request; };
+
+	/* always say which one, with the 'Id' the logic gave in 'Step::id' */
 	enum class Event : unsigned {
-		ASK         = 1,  /* the viewer asks for a file                     */
+		ASK         = 1,  /* a viewer asks for a file, request is ignored   */
 		CONFIRM     = 2,  /* the user confirmed, and the copy is ready      */
 		DECLINE     = 3,  /* the user said no, or something failed          */
-		TAKE_BACK   = 4,  /* the user takes the file back                   */
+		TAKE_BACK   = 4,  /* the user takes back the file of this request   */
 		TIME_UP     = 5,  /* the time the viewer has to let go is over      */
-		VIEWER_GONE = 6   /* the viewer has stopped or been started again   */
+		FREED       = 6,  /* the copy is freed and its sessions are closed  */
+		VIEWER_GONE = 7   /* a viewer has stopped, request is ignored       */
 	};
 
 	enum class Action : unsigned {
 		NOTHING      = 0,
-		OPEN_PICKER  = 1,  /* for the number in 'Step::request'              */
+		OPEN_PICKER  = 1,
 		CLOSE_PICKER = 2,
-		LEND         = 3,  /* give the viewer the copy                       */
-		REFUSE       = 4,  /* tell the viewer "not granted", without reason  */
+		LEND         = 3,  /* give the copy to this viewer and no other      */
+		REFUSE       = 4,  /* tell this viewer "not granted", without reason.
+		                      Request 0: it never got a number, and whatever
+		                      else is going on is not changed                */
 		NOTIFY       = 5,  /* tell the viewer "taken back", start the clock  */
-		FREE         = 6   /* free the copy, whatever the viewer is doing    */
+		FREE         = 6,  /* free the copy whoever has it, then say FREED.
+		                      The id is zeros if 'Loan' was damaged          */
+		SHOW_REMOVED = 7   /* tell the user that the file is no longer lent  */
 	};
 
 	/*
-	 * Belongs to the logic, the shell only keeps it between the calls. Start
-	 * with 'Loan loan { };', which sets it to zero.
+	 * Belongs to the logic. The shell keeps it between the calls and must never
+	 * change it or read it. Start with 'Loan loan { };', which sets it to zero.
 	 */
-	struct Loan { unsigned stage, request; };
+	struct Loan { unsigned stage; Id now; };
 
-	struct Step { Loan loan; Action action; unsigned request; };
+	/* what to do, and for which viewer and request */
+	struct Step { Loan loan; Action action; Id id; };
 
 	extern "C" {
 
-		/* 'request' is ignored for events that are not about a request */
-		Step logic_loan_step(Loan, Event, unsigned request);
+		Step logic_loan_step(Loan, Event, Id);
+
+		/* milliseconds from NOTIFY to TIME_UP */
+		unsigned logic_time_to_let_go_ms();
 
 		/*
 		 * Write the name to 'out' so that it cannot mislead the user, and
@@ -54,7 +72,7 @@ namespace Logic {
 	}
 
 	static_assert(sizeof(unsigned) == 4 && sizeof(unsigned long) == sizeof(void *));
-	static_assert(sizeof(Loan) == 8 && sizeof(Step) == 16);
+	static_assert(sizeof(Loan) == 12 && sizeof(Step) == 24);
 }
 
 #endif /* _LOGIC_H_ */

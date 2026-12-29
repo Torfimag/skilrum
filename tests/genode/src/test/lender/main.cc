@@ -12,6 +12,8 @@
  * Config: revoke="yes" frees the memory. revoke="no" disobeys the logic and
  *         keeps it. The latter is the twin that shows that the test can see a
  *         successful read.
+ *         to_anyone="yes" disobeys in another way, and gives the memory to every
+ *         viewer that has a session. It is the twin for the program "outsider".
  *
  * Rights: LOG, Timer, ROM "token".
  */
@@ -21,6 +23,7 @@
 #include <base/component.h>
 #include <base/heap.h>
 #include <base/log.h>
+#include <base/registry.h>
 #include <root/component.h>
 #include <timer_session/connection.h>
 #include <util/reconstructible.h>
@@ -33,6 +36,7 @@ namespace Lender {
 	using namespace Genode;
 
 	struct Copy;
+	struct Viewer;
 	struct Shell;
 	struct Session_component;
 	struct Root;
@@ -65,83 +69,125 @@ struct Lender::Copy : Noncopyable
 };
 
 
-/* does what the Rust logic decides, and nothing else */
-struct Lender::Shell : Noncopyable
+/* a session, with a number that the viewer neither chooses nor sees */
+struct Lender::Viewer : Noncopyable
 {
-	static constexpr uint64_t TIME_TO_LET_GO = 500'000;  /* microseconds */
+	using Viewers = Registry<Viewer>;
 
-	Copy             &_copy;
-	Timer::Connection &_timer;
-	bool        const _obey_logic;
-
-	Logic::Loan _loan    { };
-	unsigned    _request = 0;
-	bool        _lent    = false;
+	unsigned const number;
 
 	Signal_context_capability sigh { };
 
-	void _handle_time_up(Duration) { event(Logic::Event::TIME_UP, _request); }
+	Viewers::Element _element;
+
+	Viewer(Viewers &viewers, unsigned number)
+	: number(number), _element(viewers, *this) { }
+};
+
+
+/* does what the Rust logic decides, and nothing else */
+struct Lender::Shell : Noncopyable
+{
+	Copy              &_copy;
+	Timer::Connection &_timer;
+	bool        const  _obey_logic;
+	bool        const  _to_anyone;
+
+	Logic::Loan _loan        { };
+	unsigned    _last_viewer = 0;
+	Logic::Id   _lent        { };   /* who can get the copy, zeros if nobody */
+	Logic::Id   _shown       { };   /* what the user sees and can click on   */
+	Logic::Id   _notified    { };   /* what the clock is running for         */
+
+	Viewer::Viewers viewers { };
+
+	void _handle_time_up(Duration) { event(Logic::Event::TIME_UP, _notified); }
 
 	Timer::One_shot_timeout<Shell> _time_up {
 		_timer, *this, &Shell::_handle_time_up };
 
-	Shell(Copy &copy, Timer::Connection &timer, bool obey_logic)
-	: _copy(copy), _timer(timer), _obey_logic(obey_logic) { }
+	Shell(Copy &copy, Timer::Connection &timer, bool obey_logic, bool to_anyone)
+	:
+		_copy(copy), _timer(timer), _obey_logic(obey_logic), _to_anyone(to_anyone)
+	{ }
 
-	void event(Logic::Event event, unsigned request = 0)
+	/* never the same twice. 0 when there are no more, which the logic refuses */
+	unsigned new_viewer() {
+		return _last_viewer == ~0u ? 0 : ++_last_viewer; }
+
+	void event(Logic::Event event, Logic::Id id)
 	{
-		Logic::Step const step = Logic::logic_loan_step(_loan, event, request);
+		Logic::Step const step = Logic::logic_loan_step(_loan, event, id);
 		_loan = step.loan;
-		_carry_out(step);
+		_carry_out(step.action, step.id);
 	}
 
-	/* what the client may have right now */
-	Dataspace_capability content() const {
-		return _lent ? _copy.cap() : Dataspace_capability(); }
+	void user_takes_back() { event(Logic::Event::TAKE_BACK, _shown); }
 
-	void _carry_out(Logic::Step const &step)
+	/* what this viewer may have right now */
+	Dataspace_capability content(unsigned viewer) const
+	{
+		bool const allowed = _lent.viewer && (_lent.viewer == viewer || _to_anyone);
+		return allowed ? _copy.cap() : Dataspace_capability();
+	}
+
+	void _carry_out(Logic::Action action, Logic::Id const id)
 	{
 		using Logic::Action;
+		using Logic::Event;
 
-		switch (step.action) {
+		switch (action) {
 
 		case Action::OPEN_PICKER:
-			_request = step.request;
-			log("asked, request ", _request);
+			log("viewer ", id.viewer, " asked, request ", id.request);
 
-			/* an answer to another request must not count */
-			event(Logic::Event::CONFIRM, _request + 1);
-			log(_lent ? "wrong answer accepted" : "wrong answer ignored");
+			/* an answer to another request, or for another viewer, must not count */
+			event(Event::CONFIRM, { id.viewer, id.request + 1 });
+			event(Event::CONFIRM, { id.viewer + 1, id.request });
+			log(_lent.viewer ? "wrong answer accepted" : "wrong answers ignored");
 
-			event(Logic::Event::CONFIRM, _request);
+			event(Event::CONFIRM, id);
 			break;
 
 		case Action::LEND:
-			_lent = true;
-			log("lent");
+			_lent = _shown = id;
+			log("lent to viewer ", id.viewer);
 			break;
 
 		case Action::NOTIFY:
-			if (sigh.valid()) Signal_transmitter(sigh).submit();
-			_time_up.schedule(Microseconds { TIME_TO_LET_GO });
+			viewers.for_each([&] (Viewer const &viewer) {
+				if (viewer.number == id.viewer && viewer.sigh.valid())
+					Signal_transmitter(viewer.sigh).submit(); });
+			_notified = id;
+			_time_up.schedule(Microseconds { Logic::logic_time_to_let_go_ms()*1000ull });
 			log("notice sent");
 			break;
 
 		case Action::FREE:
-			if (_obey_logic) {
-				_lent = false;
-				_copy.free();
-				log("memory freed");
-			} else {
+			if (!_obey_logic) {
 				log("memory kept");
+				break;
 			}
+			/*
+			 * The session is still there but leads to nothing. Closing it is up
+			 * to the file broker, which this program only stands in for.
+			 */
+			_lent = { };
+			_copy.free();
+			log("memory freed");
+			event(Event::FREED, id);
+			break;
+
+		case Action::SHOW_REMOVED:
+			_shown = { };
+			log("user sees: removed");
 			break;
 
 		case Action::REFUSE:
-		case Action::CLOSE_PICKER:
-			_lent = false;
+			log("viewer ", id.viewer, " refused");
 			break;
 
+		case Action::CLOSE_PICKER:
 		case Action::NOTHING:
 			break;
 		}
@@ -152,35 +198,31 @@ struct Lender::Shell : Noncopyable
 struct Lender::Session_component : Rpc_object<Rom_session>
 {
 	Shell &_shell;
+	Viewer _viewer { _shell.viewers, _shell.new_viewer() };
 
-	Session_component(Shell &shell) : _shell(shell) { }
+	Session_component(Shell &shell) : _shell(shell) {
+		_shell.event(Logic::Event::ASK, { _viewer.number, 0 }); }
+
+	~Session_component() {
+		_shell.event(Logic::Event::VIEWER_GONE, { _viewer.number, 0 }); }
 
 	Rom_dataspace_capability dataspace() override {
-		return static_cap_cast<Rom_dataspace>(_shell.content()); }
+		return static_cap_cast<Rom_dataspace>(_shell.content(_viewer.number)); }
 
-	void sigh(Signal_context_capability sigh) override { _shell.sigh = sigh; }
+	void sigh(Signal_context_capability sigh) override { _viewer.sigh = sigh; }
 };
 
 
-struct Lender::Root : Root_component<Session_component, Single_client>
+/* lets in more than one viewer, so that the logic has to tell them apart */
+struct Lender::Root : Root_component<Session_component>
 {
 	Shell &_shell;
 
 	Root(Env &env, Allocator &alloc, Shell &shell)
 	: Root_component(env.ep(), alloc), _shell(shell) { }
 
-	Create_result _create_session(char const *) override
-	{
-		_shell.event(Logic::Event::ASK);
-		return _alloc_obj(_shell);
-	}
-
-	void _destroy_session(Session_component &session) override
-	{
-		_shell.event(Logic::Event::VIEWER_GONE);
-		_shell.sigh = { };
-		Root_component::_destroy_session(session);
-	}
+	Create_result _create_session(char const *) override {
+		return _alloc_obj(_shell); }
 };
 
 
@@ -198,11 +240,13 @@ struct Lender::Main
 	Timer::Connection _timer { _env };
 
 	Copy        _copy  { _env, _token };
-	Shell       _shell { _copy, _timer, _config.node().attribute_value("revoke", true) };
+	Shell       _shell { _copy, _timer,
+	                     _config.node().attribute_value("revoke", true),
+	                     _config.node().attribute_value("to_anyone", false) };
 	Sliced_heap _heap  { _env.ram(), _env.rm() };
 	Root        _root  { _env, _heap, _shell };
 
-	void _handle_take_back(Duration) { _shell.event(Logic::Event::TAKE_BACK); }
+	void _handle_take_back(Duration) { _shell.user_takes_back(); }
 	void _handle_over     (Duration) { log("test over"); }
 
 	Timer::One_shot_timeout<Main>

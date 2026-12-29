@@ -26,7 +26,7 @@ DEPOT = BUILD / "depot"
 # so what runs is what was tested. It uses nothing from Linux.
 RUST_TARGET = "x86_64-unknown-linux-gnu"
 LOGIC = ROOT / "build" / "logic"
-LOGIC_FUNCTIONS = ["logic_loan_step", "logic_show_name"]
+LOGIC_FUNCTIONS = ["logic_loan_step", "logic_time_to_let_go_ms", "logic_show_name"]
 
 # What the compiler may ask for without us writing it. Genode has all of them.
 LOGIC_MAY_NEED = {"memcpy", "memmove", "memset", "memcmp"}

@@ -14,28 +14,45 @@ def log(*rows):
     return layer2.parse("".join(row + "\r\n" for row in rows).encode("utf-8"))
 
 
-START = ["[init -> lender] " + text for text in ("ready", "asked, request 1")]
-START += ["[init -> lender] wrong answer ignored", "[init -> lender] lent"]
-START += ["[init -> reader] ready"]
+TOKEN = "cd" * 16
+START = ["ready", "viewer 1 asked, request 1", "wrong answers ignored", "lent to viewer 1"]
+START = ["[init -> lender] " + text for text in START]
+START += ["[init -> reader] ready", "[init -> outsider] ready"]
+REMOVED = "[init -> lender] user sees: removed"
 
 
-def loan_log(late=(), mark="memory freed", end=(), notice="notice ignored"):
-    token = "cd" * 16
-    rows = [KERNEL, *START]
-    for n in range(1, 5):
-        rows += ["[init -> reader] reads %d" % n, "[init -> reader] got %d %s" % (n, token)]
+def reads(first, last):
+    return [
+        "[init -> reader] {}".format(text)
+        for n in range(first, last + 1)
+        for text in ("reads %d" % n, "got %d %s" % (n, TOKEN))
+    ]
+
+
+def loan_log(
+    late=(),
+    mark="memory freed",
+    notice="notice ignored",
+    outsider="nothing",
+    undisturbed=4,
+    removed=(REMOVED,),
+):
+    rows = [KERNEL, *START, *reads(1, 4), "[init -> lender] viewer 2 refused"]
+    rows += ["[init -> outsider] got " + outsider, "[init -> outsider] left"]
+    rows += reads(5, 4 + undisturbed)
     rows += ["[init -> lender] notice sent", "[init -> reader] " + notice]
-    rows += ["[init -> lender] " + mark, *late, "[init -> lender] test over", *end]
+    rows += ["[init -> lender] " + mark, *removed, *late, "[init -> lender] test over"]
     return log(*rows)
 
 
-LATE_READS = [
-    row
-    for n in range(5, 9)
-    for row in ("[init -> reader] reads %d" % n, "[init -> reader] got %d %s" % (n, "cd" * 16))
-]
-FAULT = ["[init -> reader] reads 5", "\x1b[31mError: illegal READ at address 0x1000\x1b[0m"]
-ALIVE = ["[init -> reader] alive %d" % n for n in range(5, 9)]
+def loan_values(revoke="yes", obey="no", to_anyone="no", token=TOKEN):
+    values = {"LOAN_REVOKE": revoke, "READER_OBEY": obey, "LOAN_TO_ANYONE": to_anyone}
+    return {**values, "TOKEN": token}
+
+
+LATE_READS = reads(9, 12)
+FAULT = ["[init -> reader] reads 9", "\x1b[31mError: illegal READ at address 0x1000\x1b[0m"]
+ALIVE = ["[init -> reader] alive %d" % n for n in range(9, 13)]
 
 
 def intruder_log(change=None):
@@ -92,8 +109,10 @@ class Hello(unittest.TestCase):
 class Logic(unittest.TestCase):
     def judge(self, change=lambda rows: rows):
         rows = ["name '%s'" % name for name in layer2.SHOWN_NAMES]
-        rows += ["event %d action %d request %d" % step for step in layer2.LOAN_STEPS]
-        rows += ["damaged, action 6", "done"]
+        rows += [
+            "event %d action %d viewer %d request %d" % step for step in layer2.LOAN_STEPS
+        ]
+        rows += ["damaged, action 6", "time to let go: 500 ms", "done"]
         return layer2.judge_logic(
             log(KERNEL, *("[init -> logic] " + row for row in change(rows))), {}
         )
@@ -119,8 +138,7 @@ class Logic(unittest.TestCase):
 
 class Loan(unittest.TestCase):
     def judge(self, revoke, obey, *arguments, **named):
-        values = {"LOAN_REVOKE": revoke, "READER_OBEY": obey, "TOKEN": "cd" * 16}
-        return layer2.judge_loan(loan_log(*arguments, **named), values)
+        return layer2.judge_loan(loan_log(*arguments, **named), loan_values(revoke, obey))
 
     def test_fault_after_freeing_is_green(self):
         self.assertEqual(self.judge("yes", "no", FAULT), [])
@@ -137,17 +155,16 @@ class Loan(unittest.TestCase):
 
     def test_line_delayed_by_an_interruption_is_not_a_late_read(self):
         lines = loan_log(FAULT)
-        i = layer2.said(lines, "init -> reader", "got 4 " + "cd" * 16)[0]
+        i = layer2.said(lines, "init -> reader", "got 8 " + TOKEN)[0]
         end = layer2.said(lines, "init -> lender", "memory freed")[0]
         lines.insert(end + 1, lines.pop(i))
-        values = {"LOAN_REVOKE": "yes", "READER_OBEY": "no", "TOKEN": "cd" * 16}
-        self.assertEqual(layer2.judge_loan(lines, values), [])
+        self.assertEqual(layer2.judge_loan(lines, loan_values()), [])
 
     def test_twin_that_reads_on_is_green(self):
-        self.assertEqual(self.judge("no", "no", LATE_READS, "memory kept"), [])
+        self.assertEqual(self.judge("no", "no", LATE_READS, "memory kept", removed=()), [])
 
     def test_twin_that_stops_reading_is_red(self):
-        self.assertTrue(self.judge("no", "no", (), "memory kept"))
+        self.assertTrue(self.judge("no", "no", (), "memory kept", removed=()))
 
     def test_obedient_reader_that_lives_on_is_green(self):
         self.assertEqual(self.judge("yes", "yes", ALIVE, notice="let go"), [])
@@ -156,8 +173,27 @@ class Loan(unittest.TestCase):
         self.assertTrue(self.judge("yes", "yes", FAULT, notice="let go"))
 
     def test_other_content_than_the_token_is_red(self):
-        values = {"LOAN_REVOKE": "yes", "READER_OBEY": "no", "TOKEN": "ef" * 16}
+        self.assertTrue(layer2.judge_loan(loan_log(FAULT), loan_values(token="ef" * 16)))
+
+    def test_file_given_to_another_viewer_is_red(self):
+        self.assertTrue(self.judge("yes", "no", FAULT, outsider=TOKEN))
+
+    def test_twin_that_gives_it_to_anyone(self):
+        values = loan_values(to_anyone="yes")
+        self.assertEqual(layer2.judge_loan(loan_log(FAULT, outsider=TOKEN), values), [])
         self.assertTrue(layer2.judge_loan(loan_log(FAULT), values))
+
+    def test_file_lost_when_another_viewer_leaves_is_red(self):
+        self.assertTrue(self.judge("yes", "no", FAULT, undisturbed=0))
+
+    def test_removed_must_be_shown_once_and_after_the_memory_is_freed(self):
+        self.assertTrue(self.judge("yes", "no", FAULT, removed=()))
+        self.assertTrue(self.judge("yes", "no", FAULT, removed=(REMOVED, REMOVED)))
+        self.assertTrue(self.judge("no", "no", LATE_READS, "memory kept"))
+        lines = loan_log(FAULT)
+        i = layer2.said(lines, "init -> lender", "user sees: removed")[0]
+        lines.insert(0, lines.pop(i))
+        self.assertTrue(layer2.judge_loan(lines, loan_values()))
 
 
 class Intruders(unittest.TestCase):
