@@ -5,7 +5,7 @@
 *Högst tre i Nästa och högst en i Pågår.*
 
 - **Pågår:** omstart av en utlånare som slutat fungera, som fast test. Byggt, väntar på godkännande
-- **Nästa:** P2.1, rättighetskartan, efter beslut D7 (vad visaren visar) · F3, kontrollera datorn när den kommer. P0.1 med Goa och P0.2 väntar på den
+- **Nästa:** P2.1, rättighetskartan · F3, kontrollera datorn när den kommer. P0.1 med Goa och P0.2 väntar på den
 
 ## Pass
 
@@ -13,6 +13,7 @@
 
 | Datum | Klart | Nästa |
 |---|---|---|
+| 2026-12-29 | D7 beslutat (BR113): visaren visar vanlig text, med Genodes dialogbibliotek | P2.1 |
 | 2026-12-29 | P1.3: D6 beslutat, C++-skal med Rust-logik för de betrodda komponenterna. Beslutspost 0002. P1 är klar | Beslut D7, sedan P2.1 |
 | 2026-12-29 | P1.2: samma program som `test-logic` i Rust med std, byggt som Goa gör och kört på Genodes kärna i QEMU. Samma 33 rader som C++-varianten, men std drar in C-biblioteket (libc/vfs/libm/posix ≈3 MB), kräver ≈3× RAM och ≈1,6× kapabiliteter, är bara x86-64 och når inte Genodes sessioner. Underlag till BR112 i `skilrum-plan` PR 4 (ovanpå PR 3). Ingen ändring i rättighetskärnan; bara den här loggraden i `skilrum` | Läsa och slå ihop PR 3, sedan P1.3 (beslut D6) |
 | 2026-12-29 | P1.1 sammanslagen. Omstartsprovet är ett fast test i `./test 2`: utlånaren hänger sig eller kraschar, och en inre `init` startar om den på cirka 0,4 sekunder. Därefter läser ingen, och inget från den första når den andra. Med tvilling | Läsa och slå ihop, sedan P1.2 |
