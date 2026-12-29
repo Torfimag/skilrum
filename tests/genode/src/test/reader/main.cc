@@ -61,8 +61,12 @@ struct Reader::Main
 
 		log("reads ", _count);
 
-		/* 'volatile' makes sure that every byte is fetched from memory now */
-		char text[33] { };
+		/*
+		 * 'volatile' makes sure that every byte is fetched from memory now, and not
+		 * left out by the compiler. It protects nothing. What makes a read fail when
+		 * the file is gone is the kernel.
+		 */
+		char text[49] { };
 		char const volatile * const from = _loan->local_addr<char const volatile>();
 		for (unsigned n = 0; n < times; n++)
 			for (unsigned i = 0; i < sizeof(text) - 1; i++)

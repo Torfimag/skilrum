@@ -39,7 +39,7 @@ struct Outsider::Main
 			return;
 		}
 		Attached_dataspace const attached { _env.rm(), file };
-		log("got ", Cstring(attached.local_addr<char const>(), 32));
+		log("got ", Cstring(attached.local_addr<char const>(), 48));
 	}
 
 	void _handle_start(Duration)

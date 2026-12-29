@@ -122,6 +122,24 @@ def judge_logic(lines, _):
     return problems
 
 
+def file_text(values, lender="first"):
+    """What a lender writes in the copy. "later" is one that was started again."""
+    return values["TOKEN"] + "-" + lender
+
+
+def reads(lines, reader):
+    """Return (position, number, text) of all that the reader says that it read.
+
+    The text may be anything, if it is not the file. It must then not be overlooked.
+    """
+    matches = [
+        (i, re.fullmatch(r"got (\d+) (.*)", line.text, re.DOTALL))
+        for i, line in enumerate(lines)
+        if line.sender == reader
+    ]
+    return [(i, match.group(1), match.group(2)) for i, match in matches if match]
+
+
 def judge_loan(lines, values):
     """Judge one loan. The lender, which is trusted, says when the memory is gone."""
     lender, reader, outsider = "init -> lender", "init -> reader", "init -> outsider"
@@ -137,7 +155,7 @@ def judge_loan(lines, values):
         + [(lender, "viewer 1 asked, request 1"), (lender, "wrong answers ignored")]
         + [(lender, "copied for viewer 1"), (lender, "lent to viewer 1")]
         + [(lender, "viewer 2 refused")]
-        + [(outsider, "got " + (values["TOKEN"] if to_anyone else "nothing"))]
+        + [(outsider, "got " + (file_text(values) if to_anyone else "nothing"))]
         + [(outsider, "left")]
         + [(lender, "notice sent" if listens else "nobody to notify")]
         + [(lender, mark), (lender, "test over")]
@@ -153,23 +171,18 @@ def judge_loan(lines, values):
     end = said(lines, lender, mark)[0]
     left = said(lines, outsider, "left")[0]
 
-    begun = {}  # number of the read: position of the line written before it
     before = after = undisturbed = 0
-    for i, line in enumerate(lines):
-        if line.sender != reader:
-            continue
-        match = re.fullmatch(r"reads (\d+)", line.text)
-        if match:
-            begun[match.group(1)] = i
-        match = re.fullmatch(r"got (\d+) (\w*)", line.text)
-        if match and match.group(2) != values["TOKEN"]:
-            problems.append("the reader saw something else: " + line.text)
-        if match and match.group(1) in begun:
-            if begun[match.group(1)] < end:
-                before += 1
-                undisturbed += begun[match.group(1)] > left
-            else:
-                after += 1
+    for i, number, text in reads(lines, reader):
+        if text != file_text(values):
+            problems.append("the reader saw something else: " + lines[i].text)
+        begun = said(lines[:i], reader, "reads " + number)
+        if not begun:
+            problems.append("a read that never began: " + lines[i].text)
+        elif begun[-1] < end:
+            before += 1
+            undisturbed += begun[-1] > left
+        else:
+            after += 1
     crashes = faults(lines)
     alive = [
         i
@@ -202,6 +215,10 @@ def judge_loan(lines, values):
     return problems
 
 
+# What the lender writes in its log. The viewer is not told why.
+NO_COPY = {"room": "no room", "error": "failed"}
+
+
 def judge_no_copy(lines, values):
     """Judge a copy that cannot be made for the first viewer.
 
@@ -212,17 +229,18 @@ def judge_no_copy(lines, values):
     problems = not_started(
         lines,
         [(lender, "ready"), (reader, "ready"), (outsider, "ready")]
-        + [(lender, "viewer 1 asked, request 1"), (lender, "no copy for viewer 1")]
+        + [(lender, "viewer 1 asked, request 1")]
+        + [(lender, "no copy for viewer 1: " + NO_COPY[values["COPY_FAILS"]])]
         + [(lender, "viewer 1 refused"), (reader, "not granted")]
         + [(lender, "viewer 2 asked, request 2"), (lender, "copied for viewer 2")]
-        + [(lender, "lent to viewer 2"), (outsider, "got " + values["TOKEN"])]
+        + [(lender, "lent to viewer 2"), (outsider, "got " + file_text(values))]
         + [(outsider, "left"), (lender, "memory freed")]
         + [(lender, "user sees: removed"), (lender, "test over")],
     )
     for wrong in ("copied for viewer 1", "lent to viewer 1"):
         if said(lines, lender, wrong):
             problems.append("there was no copy, but the lender says: " + wrong)
-    if any(line.sender == reader and line.text.startswith("got ") for line in lines):
+    if reads(lines, reader):
         problems.append("the reader got something, although there was no copy")
     if sum(line.sender == reader and line.text.startswith("alive ") for line in lines) < 3:
         problems.append("the reader did not live on without the file")
@@ -230,6 +248,79 @@ def judge_no_copy(lines, values):
         problems.append("a program asked for more memory instead of saying no")
     if faults(lines):
         problems.append("illegal memory access: " + lines[faults(lines)[0]].text)
+    return problems
+
+
+def judge_loans(lines, values):
+    """Judge four loans in a row to a viewer that keeps what it once got.
+
+    The clock of a loan that is over must not take the next file. The lender takes
+    back the second loan after 100 ms, and the viewer then has 500 ms (rule R10).
+    If the clock of the first loan is still heard, it goes after about 400.
+    """
+    lender, visitor = "init -> lender", "init -> visitor"
+    file = file_text(values)
+    problems = not_started(
+        lines,
+        [(lender, "ready"), (visitor, "ready"), (visitor, "done")]
+        + [(visitor, "loan {}: got {}".format(n, file)) for n in (1, 2, 3, 4)]
+        + [(visitor, "loan 1: attach granted"), (visitor, "loan 1: attach denied")]
+        + [(visitor, "loan 2: asks again, denied"), (visitor, "loan 3: is now changed")]
+        + [(visitor, "loan 3: attach denied"), (visitor, "loan 4: attach granted")],
+    )
+    if faults(lines):
+        problems.append("illegal memory access: " + lines[faults(lines)[0]].text)
+
+    def number(pattern):
+        found = [re.fullmatch(pattern, l.text) for l in lines if l.sender == visitor]
+        found = [int(match.group(1)) for match in found if match]
+        if len(found) != 1:
+            problems.append("the visitor did not write once: " + pattern)
+        return found[0] if len(found) == 1 else None
+
+    for n in (1, 3):
+        left = number(r"loan {}: left after (\d+) ms".format(n))
+        if left is not None and left >= 600:
+            problems.append("viewer {} left too late, so nothing is tested".format(n))
+    gone = number(r"loan 2: gone after (\d+) ms")
+    if gone is not None and not 590 <= gone <= 1100:
+        problems.append("the second file was gone after {} ms".format(gone))
+    tried = number(r"old loans: attached 0 times, tried (\d+)")
+    if tried is not None and tried < 20:
+        problems.append("the old files were tried only {} times".format(tried))
+    return problems
+
+
+def judge_crowd(lines, values):
+    """Judge a lender that gets more viewers than it can take.
+
+    One is turned away, and the reader that has the file does not notice.
+    """
+    lender, reader, visitor = "init -> lender", "init -> reader", "init -> visitor"
+    none_left = values["NUMBERS"] != MANY
+    places = 2 if none_left else 4  # sessions that the visitor gets
+    away = "turned away: " + ("no numbers left" if none_left else "full")
+    problems = not_started(
+        lines,
+        [(lender, "ready"), (reader, "ready"), (visitor, "ready"), (lender, away)]
+        + [(visitor, "opened {}".format(n)) for n in range(1, places + 1)]
+        + [(visitor, "opens {}".format(places + 1)), (reader, "let go")]
+        + [(lender, "notice sent"), (lender, "memory freed")]
+        + [(lender, "user sees: removed"), (lender, "test over")],
+    )
+    if said(lines, visitor, "opened {}".format(places + 1)) or said(lines, visitor, "done"):
+        problems.append("the visitor was never turned away")
+    if faults(lines):
+        problems.append("illegal memory access: " + lines[faults(lines)[0]].text)
+    if problems:
+        return problems
+    turned_away = said(lines, lender, away)[0]
+    if turned_away < said(lines, visitor, "opened {}".format(places))[0]:
+        problems.append("a viewer was turned away although there was a place")
+    if any(text != file_text(values) for _, _, text in reads(lines, reader)):
+        problems.append("the reader saw something else")
+    if sum(i > turned_away for i, _, _ in reads(lines, reader)) < 3:
+        problems.append("the reader lost the file when another viewer was turned away")
     return problems
 
 
@@ -263,14 +354,13 @@ def judge_restart(lines, values):
     stop = said(lines, lender, fails)[0]
     ready = {name: said(lines, name, "ready") for name in (lender, reader)}
 
-    # Where the reader saw the file, and where it said anything at all.
-    read = []
-    for i, line in enumerate(lines):
-        match = re.fullmatch(r"got (\d+) (\w*)", line.text)
-        if line.sender == reader and match:
-            read.append(i)
-            if match.group(2) != values["TOKEN"]:
-                problems.append("the reader saw something else: " + line.text)
+    # Where the reader saw the file. The first reader must never see what the second
+    # lender wrote, and the second reader nothing that the first one left behind.
+    read = [i for i, _, _ in reads(lines, reader)]
+    second = ready[reader][1] if len(ready[reader]) > 1 else len(lines)
+    for i, _, text in reads(lines, reader):
+        if text != file_text(values, "first" if i < second else "later"):
+            problems.append("the reader saw something else: " + lines[i].text)
     if sum(i < stop for i in read) < 3:
         problems.append("hardly any reads before the lender stopped")
     if not any(i < stop for i in said(lines, lender, "called back")):
@@ -279,6 +369,15 @@ def judge_restart(lines, values):
     if not restarted:
         if len(ready[lender]) != 1 or said(lines, panel, "session 1 closed"):
             problems.append("the twin failed: the lender was started again")
+        if fails == "copies":
+            # The viewer that has the file loses it, although nobody took it back.
+            took_back = said(lines, lender, "notice sent")
+            lost = [i for i in faults(lines) if i > stop]
+            if not said(lines, lender, "copied for viewer 2"):
+                problems.append("the twin failed: the wrong order was not carried out")
+            if not lost or not took_back or took_back[0] < lost[0]:
+                problems.append("the twin failed: the reader did not lose the file")
+            return problems
         if sum(i > stop for i in read) < 15:  # more than a second
             problems.append("the twin failed: the reader did not go on reading")
         if not checked and not said(lines, lender, "lent to viewer 2"):
@@ -475,6 +574,13 @@ def loan(
     return {**values, "COPY_FAILS": copy_fails, "TOKEN": secrets.token_hex(16)}
 
 
+MANY = "4294967295"
+
+
+def visit(what, numbers=MANY):
+    return {"VISIT": what, "NUMBERS": numbers, "TOKEN": secrets.token_hex(16)}
+
+
 def restart(fails, heartbeat="yes", checks="yes"):
     values = {"FAILS": fails, "HEARTBEAT": heartbeat, "CHECKS": checks}
     return {**values, "TOKEN": secrets.token_hex(16)}
@@ -492,6 +598,9 @@ def scenarios():
 
     def loan_done(lines):
         return said(lines, "init -> lender", "test over")
+
+    def visitor_done(lines):
+        return said(lines, "init -> visitor", "done")
 
     def restart_done(lines):
         return said(lines, "init -> inner -> panel", "test over")
@@ -522,6 +631,14 @@ def scenarios():
                 ("the copy fails", loan(copy_fails="error")),
             )
         ),
+        ("four loans in a row", "visitor", visit("loans"), visitor_done, judge_loans),
+        *(
+            (name, "visitor", values, loan_done, judge_crowd)
+            for name, values in (
+                ("more viewers than there is room for", visit("crowd")),
+                ("no viewer numbers left", visit("crowd", numbers="3")),
+            )
+        ),
         *(
             (name, "restart", values, restart_done, judge_restart)
             for name, values in (
@@ -532,6 +649,7 @@ def scenarios():
                 ("lender told to lend to another viewer", restart("lends")),
                 ("twin: lends to another viewer", restart("lends", checks="no")),
                 ("lender told to copy twice", restart("copies")),
+                ("twin: copies twice", restart("copies", checks="no")),
             )
         ),
     ]
