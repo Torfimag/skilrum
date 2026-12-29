@@ -1,11 +1,14 @@
 //! File names must be shown without misleading the user (R8).
 
-use logic::name::show;
+use logic::name::{ROOM_PER_BYTE, Shown, show};
 
+/// The whole name, as the user sees it.
 fn shown(name: &[u8]) -> String {
-    let mut out = [0; 2048];
-    let length = show(name, &mut out);
-    String::from_utf8(out[..length].to_vec()).expect("not text")
+    let mut out = vec![0; ROOM_PER_BYTE * name.len()];
+    match show(name, &mut out) {
+        Shown::Whole(length) => String::from_utf8(out[..length].to_vec()).expect("not text"),
+        other => panic!("{name:?} gave {other:?}"),
+    }
 }
 
 #[test]
@@ -71,25 +74,57 @@ fn r8_bytes_that_are_not_text_become_codes() {
     assert_eq!(shown(b"a \xFF"), r"a \x{FF}");
 }
 
+/// What fits in `size` bytes, and whether it is the whole name.
+fn fitted(name: &[u8], size: usize) -> (String, Option<bool>) {
+    let mut out = vec![0; size];
+    let (length, whole) = match show(name, &mut out) {
+        Shown::Whole(length) => (length, Some(true)),
+        Shown::Cut(length) => (length, Some(false)),
+        Shown::Nothing => (0, None),
+    };
+    let text = String::from_utf8(out[..length].to_vec()).expect("not text");
+    (text, whole)
+}
+
 #[test]
 fn r8_a_cut_name_is_marked() {
-    let cut = |name: &[u8], size: usize| {
-        let mut out = vec![0; size];
-        let length = show(name, &mut out);
-        String::from_utf8(out[..length].to_vec()).expect("not text")
-    };
-    assert_eq!(cut(b"abcdef", 6), "abcdef");
-    assert_eq!(cut(b"abcdefg", 6), "abc…");
-    assert_eq!(cut(b"abcd", 4), "abcd");
-    assert_eq!(cut(b"abcde", 4), "a…");
-    assert_eq!(cut("åäö".as_bytes(), 6), "åäö");
-    assert_eq!(cut("åäöå".as_bytes(), 6), "å…"); // never half a letter
-    assert_eq!(cut(b"ab\nc", 7), "ab…"); // never half a code
-    assert_eq!(cut(b"abcd", 3), "…");
-    // Too little room even for the mark: nothing is shown, and nothing written.
-    assert_eq!(cut(b"abcd", 2), "");
-    assert_eq!(cut(b"a", 0), "");
-    assert_eq!(cut(b"", 10), "");
+    let whole = |text: &str| (text.to_string(), Some(true));
+    let cut = |text: &str| (text.to_string(), Some(false));
+    assert_eq!(fitted(b"abcdef", 6), whole("abcdef"));
+    assert_eq!(fitted(b"abcdefg", 6), cut("abc…"));
+    assert_eq!(fitted(b"abcd", 4), whole("abcd"));
+    assert_eq!(fitted(b"abcde", 4), cut("a…"));
+    assert_eq!(fitted("åäö".as_bytes(), 6), whole("åäö"));
+    assert_eq!(fitted("åäöå".as_bytes(), 6), cut("å…")); // never half a letter
+    assert_eq!(fitted(b"ab\nc", 7), cut("ab…")); // never half a code
+    assert_eq!(fitted(b"abcd", 3), cut("…"));
+    // Too little room even for the mark, and a name without a single sign.
+    for (name, size) in [(&b"abcd"[..], 2), (b"a", 0), (b"", 10), (b"", 0)] {
+        assert_eq!(fitted(name, size), (String::new(), None));
+    }
+}
+
+/// Why a cut name must never be possible to choose: the text alone does not say
+/// which file it is, and hides how the name ends.
+#[test]
+fn r8_only_a_whole_name_tells_which_file_it_is() {
+    let names = [
+        "Avtal - godkänt.pdf",
+        "Avtal - utkast.pdf",
+        "Avtal - bild.pdf.exe",
+    ];
+    for name in names {
+        assert_eq!(
+            fitted(name.as_bytes(), 11),
+            ("Avtal - …".into(), Some(false))
+        );
+        assert_eq!(shown(name.as_bytes()), name);
+    }
+    // Looks much the same on the screen, but is a whole name and is said to be.
+    assert_eq!(
+        fitted(b"Avtal - ...", 11),
+        ("Avtal - ...".into(), Some(true))
+    );
 }
 
 /// Every sign that may be shown as it is, apart from ASCII. Written out so that a
@@ -100,6 +135,7 @@ const LETTERS: &str = "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜ�
 fn r8_every_character_there_is() {
     let mut out = [0; 32];
     let mut plain = 0;
+    let mut longest = 0; // bytes to show for each byte of the name
     for c in '\0'..=char::MAX {
         let name = format!("x{c}x");
         let listed = matches!(c, ' '..='~') && c != '\\' || LETTERS.contains(c);
@@ -109,10 +145,13 @@ fn r8_every_character_there_is() {
         } else {
             format!("x\\u{{{:X}}}x", u32::from(c))
         };
-        let length = show(name.as_bytes(), &mut out);
-        assert_eq!(&out[..length], expected.as_bytes(), "{c:?}");
+        let result = show(name.as_bytes(), &mut out);
+        assert_eq!(result, Shown::Whole(expected.len()), "{c:?}");
+        assert_eq!(&out[..expected.len()], expected.as_bytes(), "{c:?}");
+        longest = longest.max((expected.len() - 2).div_ceil(c.len_utf8()));
     }
     assert_eq!(plain, 94 + 62);
+    assert_eq!(longest, ROOM_PER_BYTE);
 }
 
 /// Turns what is shown back into the name.
@@ -163,7 +202,9 @@ fn r8_every_short_sequence_of_bytes() {
 
     let mut out = [0; 64];
     let mut check = |name: &[u8]| {
-        let length = show(name, &mut out);
+        let Shown::Whole(length) = show(name, &mut out[..ROOM_PER_BYTE * name.len()]) else {
+            panic!("no room for {name:?}");
+        };
         let shown = std::str::from_utf8(&out[..length]).expect("not text");
         assert_eq!(read_back(shown), name, "{shown}");
     };
@@ -214,24 +255,27 @@ fn r8_every_size_of_the_buffer() {
             ends.push(ends[ends.len() - 1] + length);
         }
         for size in 0..=full.len() + 2 {
-            let expected = if size >= full.len() {
-                full.clone()
-            } else {
-                // As much as there is room for, together with the mark.
-                let end = ends.iter().rev().find(|end| **end + "…".len() <= size);
-                end.map_or(String::new(), |end| format!("{}…", &full[..*end]))
+            // As much as there is room for, together with the mark.
+            let end = ends.iter().rev().find(|end| **end + "…".len() <= size);
+            let (expected, text) = match end {
+                _ if size >= full.len() => (Shown::Whole(full.len()), full.clone()),
+                Some(end) => (Shown::Cut(end + "…".len()), format!("{}…", &full[..*end])),
+                None => (Shown::Nothing, String::new()),
             };
             let mut out = vec![UNTOUCHED; size + 8];
-            let length = show(name, &mut out[..size]);
-            assert_eq!(&out[..length], expected.as_bytes(), "{name:?}, {size}");
+            assert_eq!(show(name, &mut out[..size]), expected, "{name:?}, {size}");
+            assert_eq!(&out[..text.len()], text.as_bytes(), "{name:?}, {size}");
             assert!(out[size..].iter().all(|byte| *byte == UNTOUCHED));
         }
     }
 }
 
-/// The longest name Genode allows, with the worst possible content, fits.
+/// The longest name Genode allows is 127 bytes. With the worst possible content it
+/// fits in 762, so the file picker never has to cut one.
 #[test]
 fn r8_the_longest_name_fits() {
-    assert_eq!(shown(&[0xFF; 127]).len(), 127 * 6);
+    assert_eq!(shown(&[0xFF; 127]).len(), 762);
+    assert_eq!(shown(&[0x01; 127]).len(), 127 * ROOM_PER_BYTE - 127); // \u{1}
+    assert_eq!(shown(&[0x7F; 127]).len(), 762);
     assert_eq!(logic::name::LONGEST_CODE, r"\u{10FFFF}".len());
 }

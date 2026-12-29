@@ -15,7 +15,8 @@ def log(*rows):
 
 
 TOKEN = "cd" * 16
-START = ["ready", "viewer 1 asked, request 1", "wrong answers ignored", "lent to viewer 1"]
+START = ["ready", "viewer 1 asked, request 1", "wrong answers ignored"]
+START += ["copied for viewer 1", "lent to viewer 1"]
 START = ["[init -> lender] " + text for text in START]
 START += ["[init -> reader] ready", "[init -> outsider] ready"]
 REMOVED = "[init -> lender] user sees: removed"
@@ -36,18 +37,21 @@ def loan_log(
     outsider="nothing",
     undisturbed=4,
     removed=(REMOVED,),
+    cores=1,
+    early=(),
 ):
-    rows = [KERNEL, *START, *reads(1, 4), "[init -> lender] viewer 2 refused"]
+    rows = ["Cpu apic_id=0x%x [0:0:0:0:%d:0] " % (n, n) for n in range(cores)]
+    rows += [KERNEL, *START, *reads(1, 4), "[init -> lender] viewer 2 refused"]
     rows += ["[init -> outsider] got " + outsider, "[init -> outsider] left"]
     rows += reads(5, 4 + undisturbed)
     rows += ["[init -> lender] notice sent", "[init -> reader] " + notice]
+    rows += ["[init -> lender] freeing", *early]
     rows += ["[init -> lender] " + mark, *removed, *late, "[init -> lender] test over"]
     return log(*rows)
 
 
-def loan_values(revoke="yes", obey="no", to_anyone="no", token=TOKEN):
-    values = {"LOAN_REVOKE": revoke, "READER_OBEY": obey, "LOAN_TO_ANYONE": to_anyone}
-    return {**values, "TOKEN": token}
+def loan_values(*arguments, token=TOKEN, **named):
+    return {**layer2.loan(*arguments, **named), "TOKEN": token}
 
 
 LATE_READS = reads(9, 12)
@@ -108,11 +112,7 @@ class Hello(unittest.TestCase):
 
 class Logic(unittest.TestCase):
     def judge(self, change=lambda rows: rows):
-        rows = ["name '%s'" % name for name in layer2.SHOWN_NAMES]
-        rows += [
-            "event %d action %d viewer %d request %d" % step for step in layer2.LOAN_STEPS
-        ]
-        rows += ["damaged, action 6", "time to let go: 500 ms", "done"]
+        rows = list(layer2.LOGIC_ANSWERS)
         return layer2.judge_logic(
             log(KERNEL, *("[init -> logic] " + row for row in change(rows))), {}
         )
@@ -142,6 +142,13 @@ class Loan(unittest.TestCase):
 
     def test_fault_after_freeing_is_green(self):
         self.assertEqual(self.judge("yes", "no", FAULT), [])
+
+    def test_fault_while_freeing_is_green_but_not_before(self):
+        self.assertEqual(self.judge("yes", "no", early=FAULT), [])
+        lines = loan_log(early=FAULT)
+        i = layer2.said(lines, "init -> lender", "freeing")[0]
+        lines.append(lines.pop(i))
+        self.assertTrue(layer2.judge_loan(lines, loan_values()))
 
     def test_read_after_freeing_is_red(self):
         self.assertTrue(self.judge("yes", "no", LATE_READS + FAULT))
@@ -185,6 +192,22 @@ class Loan(unittest.TestCase):
 
     def test_file_lost_when_another_viewer_leaves_is_red(self):
         self.assertTrue(self.judge("yes", "no", FAULT, undisturbed=0))
+
+    def test_other_content_after_freeing_is_red(self):
+        late = ["[init -> reader] reads 9", "[init -> reader] got 9 "]
+        self.assertTrue(self.judge("yes", "no", late + FAULT[1:]))
+
+    def test_other_content_before_is_red(self):
+        lines = loan_log(FAULT)
+        i = layer2.said(lines, "init -> reader", "got 4 " + TOKEN)[0]
+        lines[i] = lines[i]._replace(text="got 4 " + "ef" * 16)
+        self.assertTrue(layer2.judge_loan(lines, loan_values()))
+
+    def test_wrong_number_of_cores_is_red(self):
+        two = loan_values(pause="no", cores="2")
+        self.assertEqual(layer2.judge_loan(loan_log(FAULT, cores=2), two), [])
+        self.assertTrue(layer2.judge_loan(loan_log(FAULT, cores=1), two))
+        self.assertTrue(layer2.judge_loan(loan_log(FAULT, cores=2), loan_values()))
 
     def test_removed_must_be_shown_once_and_after_the_memory_is_freed(self):
         self.assertTrue(self.judge("yes", "no", FAULT, removed=()))

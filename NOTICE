@@ -12,6 +12,11 @@ third_party/genode/
     third_party/genode/tree/LICENSE. The source of the kernel and init is in
     third_party/genode/archives/genodelabs/src/.
 
+third_party/genode/archives/genodelabs/raw/ttf-bitstream-vera-minimal/
+    The fonts Bitstream Vera Sans and Bitstream Vera Sans Mono, copyright 2003
+    Bitstream, Inc. Under the Bitstream Vera licence, which is in the archive.
+    Used only to check which characters they have.
+
 third_party/genode/tree/tool/boot/bender
     Boot helper from the morbo project, a program of its own under the GPL. The
     binary is the one in Genode's source tree. Genode states the source as

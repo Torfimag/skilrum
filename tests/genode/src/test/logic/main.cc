@@ -24,9 +24,10 @@ namespace {
 		char out[OUT_SIZE] { };
 
 		/* without the zero that ends a text in C++ */
-		size_t const length = Logic::logic_show_name(name, N - 1, out, sizeof(out));
+		Logic::Shown const shown =
+			Logic::logic_show_name(name, N - 1, out, sizeof(out));
 
-		log("name '", Cstring(out, length), "'");
+		log("name, kind ", unsigned(shown.kind), " '", Cstring(out, shown.length), "'");
 	}
 
 	void events()
@@ -37,8 +38,10 @@ namespace {
 			{ Event::ASK,         { 5, 0 } },
 			{ Event::CONFIRM,     { 5, 7 } },   /* not the number that was given  */
 			{ Event::CONFIRM,     { 6, 1 } },   /* not the viewer that asked      */
+			{ Event::COPIED,      { 5, 1 } },   /* nobody has asked for a copy    */
 			{ Event::ASK,         { 6, 0 } },   /* one at a time                  */
 			{ Event::CONFIRM,     { 5, 1 } },
+			{ Event::COPIED,      { 5, 1 } },
 			{ Event::VIEWER_GONE, { 6, 0 } },   /* not the one that has the file  */
 			{ Event::TAKE_BACK,   { 5, 0 } },   /* a click meant for another file */
 			{ Event::TAKE_BACK,   { 5, 1 } },
@@ -49,6 +52,11 @@ namespace {
 			{ Event::DECLINE,     { 6, 2 } },
 			{ Event::ASK,         { 7, 0 } },
 			{ Event::VIEWER_GONE, { 7, 0 } },
+			{ Event::ASK,         { 8, 0 } },   /* the picker is not closed yet   */
+			{ Event::CONFIRM,     { 7, 3 } },   /* too late, but now it is closed */
+			{ Event::ASK,         { 8, 0 } },
+			{ Event::CONFIRM,     { 8, 4 } },
+			{ Event::COPY_FAILED, { 8, 4 } },
 		};
 
 		Logic::Loan loan { };

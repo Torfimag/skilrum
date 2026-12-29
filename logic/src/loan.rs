@@ -1,13 +1,26 @@
 //! Decides when a file is lent to a viewer and when it is taken back.
 //!
 //! One request and one file at a time. This module only decides. The C++ shell
-//! carries the decision out: it opens the file picker, hands out the copy, keeps
-//! the time and frees the copy.
+//! carries the decision out: it opens the file picker, makes and frees the copy,
+//! hands it out and keeps the time.
 //!
 //! Anything unexpected, such as an answer to an old request, changes nothing and
 //! gives no right.
 //!
-//! What happens when the user takes a file back:
+//! # From a request to a loan
+//!
+//! 1. A viewer asks, and the picker is opened: [`Action::OpenPicker`].
+//! 2. The picker closes, with a yes or a no: [`Event::Confirm`], [`Event::Decline`].
+//! 3. Not until then is the file copied, and only if the answer still counts:
+//!    [`Action::Copy`]. So there is never a copy that the logic does not know of.
+//! 4. The copy is lent when it is whole: [`Event::Copied`], [`Action::Lend`].
+//!
+//! If the viewer disappears while the picker is open, the picker is told to close
+//! and the logic waits for its answer. That is always a no, whatever it says. A
+//! new picker is not opened before the old one is gone, because a click meant for
+//! one viewer must not reach the picker of another.
+//!
+//! # Taking a file back
 //!
 //! 1. The viewer is told, and the clock is started: [`Action::Notify`].
 //! 2. When [`TIME_TO_LET_GO_MS`] is over the copy is freed, whatever the viewer
@@ -16,8 +29,16 @@
 //! 3. The shell says when the memory is gone: [`Event::Freed`]. Not until then is
 //!    the user told so, and not until then can a new file be asked for.
 //!
-//! If step 3 never comes, the user is never told that the file is gone, and
-//! nothing more is lent.
+//! A viewer that still reads when the copy is freed is stopped by the kernel. No
+//! one else is affected. What it has already read, it may have saved.
+//!
+//! # If an answer never comes
+//!
+//! The logic never goes on because time has passed. If the picker, the copying or
+//! the freeing does not answer, it stays where it is: nothing more is lent, and
+//! the user is not told that a file is gone when it may not be. The way out is to
+//! start the file broker again. The kernel then takes back all its memory, and
+//! the new one starts with nothing lent.
 
 /// How long a viewer may keep a file that has been taken back. Rule R10 allows
 /// one second at most.
@@ -27,9 +48,14 @@ const _: () = assert!(TIME_TO_LET_GO_MS <= 1000);
 /// Which viewer, and which request, an event or an action is about.
 ///
 /// The shell gives every viewer that connects a new number, from 1 and up. A
-/// viewer that is started again is a new viewer. A viewer never says its own
-/// number. Requests are numbered here, also from 1. Since no number is used
-/// twice, something said about an old one cannot match a new one.
+/// viewer that is started again is a new viewer. Requests are numbered here, also
+/// from 1. No number is used twice, so something said about an old one cannot
+/// match a new one.
+///
+/// That holds as long as the file broker lives. If it is started again it counts
+/// from 1 again. Therefore the numbers must never leave it: not to a viewer, and
+/// not to the picker. The shell knows what an answer is about from the session it
+/// came through, which was opened for that request and dies with the broker.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Id {
     pub viewer: u32,
@@ -41,10 +67,15 @@ pub struct Id {
 pub enum Event {
     /// A viewer asks for a file. It cannot say which one.
     Ask { viewer: u32 },
-    /// The user has confirmed a file in the picker, and the copy is ready.
+    /// The picker is closed, and the user chose a file.
     Confirm(Id),
-    /// The user said no, or something failed before the file was lent.
+    /// The picker is closed without a file: the user said no, it took too long,
+    /// something failed, or it was told to close.
     Decline(Id),
+    /// The copy is whole.
+    Copied(Id),
+    /// There is no copy, and nothing is left of an unfinished one.
+    CopyFailed(Id),
     /// The user takes back the file that was lent for this request.
     TakeBack(Id),
     /// The time the viewer has to let go is over.
@@ -59,8 +90,14 @@ pub enum Event {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
     Nothing,
+    /// Open the picker. When it is closed, and not before, answer with `Confirm`
+    /// or `Decline`.
     OpenPicker(Id),
+    /// Close the picker, and answer with `Decline` when it is closed. A `Confirm`
+    /// that was already on its way does just as well.
     ClosePicker(Id),
+    /// Copy the file the user chose. Answer with `Copied` or `CopyFailed`.
+    Copy(Id),
     /// Give the copy to this viewer, and to no other.
     Lend(Id),
     /// Tell this viewer "not granted", without a reason. The request is 0 if it
@@ -69,19 +106,24 @@ pub enum Action {
     Refuse(Id),
     /// Tell the viewer "taken back", and start the clock for `TimeUp`.
     Notify(Id),
-    /// Free the copy, whatever the viewer is doing, and answer with `Freed`.
+    /// Free the copy, whole or not, whatever the viewer is doing. Answer with
+    /// `Freed`.
     Free(Id),
-    /// Tell the user that the file is no longer lent.
+    /// Tell the user that the file is no longer lent, if it was shown as lent.
     ShowRemoved(Id),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 enum Stage {
-    /// Nothing is lent and nobody has asked.
+    /// No picker, no copy, and nobody has asked.
     #[default]
     Idle,
     /// The picker is open.
-    Asked,
+    Picking,
+    /// The viewer is gone, and the picker has been told to close.
+    Withdrawing,
+    /// The shell is making the copy.
+    Copying,
     /// The viewer has the file.
     Lent,
     /// The viewer has the file and has been told to let go.
@@ -114,27 +156,37 @@ impl Loan {
                 Some(request) if viewer != 0 => {
                     let next = Id { viewer, request };
                     self.now = next;
-                    (Stage::Asked, Action::OpenPicker(next))
+                    (Stage::Picking, Action::OpenPicker(next))
                 }
                 _ => (Stage::Idle, refuse(viewer)),
             },
             (stage, Event::Ask { viewer }) => (stage, refuse(viewer)),
 
-            (Stage::Asked, Event::Confirm(id)) if id == now => (Stage::Lent, Action::Lend(now)),
-            (Stage::Asked, Event::Decline(id)) if id == now => (Stage::Idle, Action::Refuse(now)),
-            (Stage::Asked, Event::ViewerGone { viewer }) if viewer == now.viewer => {
-                (Stage::Idle, Action::ClosePicker(now))
+            (stage, Event::ViewerGone { viewer }) if viewer == now.viewer => match stage {
+                Stage::Picking => (Stage::Withdrawing, Action::ClosePicker(now)),
+                Stage::Copying | Stage::Lent | Stage::Closing => {
+                    (Stage::Freeing, Action::Free(now))
+                }
+                Stage::Idle | Stage::Withdrawing | Stage::Freeing => (stage, Action::Nothing),
+            },
+
+            (Stage::Picking, Event::Confirm(id)) if id == now => {
+                (Stage::Copying, Action::Copy(now))
+            }
+            (Stage::Picking, Event::Decline(id)) if id == now => (Stage::Idle, Action::Refuse(now)),
+            (Stage::Withdrawing, Event::Confirm(id) | Event::Decline(id)) if id == now => {
+                (Stage::Idle, Action::Nothing)
+            }
+
+            (Stage::Copying, Event::Copied(id)) if id == now => (Stage::Lent, Action::Lend(now)),
+            (Stage::Copying, Event::CopyFailed(id)) if id == now => {
+                (Stage::Idle, Action::Refuse(now))
             }
 
             (Stage::Lent, Event::TakeBack(id)) if id == now => {
                 (Stage::Closing, Action::Notify(now))
             }
             (Stage::Closing, Event::TimeUp(id) | Event::TakeBack(id)) if id == now => {
-                (Stage::Freeing, Action::Free(now))
-            }
-            (Stage::Lent | Stage::Closing, Event::ViewerGone { viewer })
-                if viewer == now.viewer =>
-            {
                 (Stage::Freeing, Action::Free(now))
             }
             (Stage::Freeing, Event::Freed(id)) if id == now => {
@@ -154,10 +206,12 @@ impl Loan {
     pub fn to_raw(self) -> (u32, Id) {
         let stage = match self.stage {
             Stage::Idle => 0,
-            Stage::Asked => 1,
-            Stage::Lent => 2,
-            Stage::Closing => 3,
-            Stage::Freeing => 4,
+            Stage::Picking => 1,
+            Stage::Withdrawing => 2,
+            Stage::Copying => 3,
+            Stage::Lent => 4,
+            Stage::Closing => 5,
+            Stage::Freeing => 6,
         };
         (stage, self.now)
     }
@@ -169,10 +223,12 @@ impl Loan {
     pub fn from_raw(stage: u32, now: Id) -> Option<Self> {
         let stage = match stage {
             0 => Stage::Idle,
-            1 => Stage::Asked,
-            2 => Stage::Lent,
-            3 => Stage::Closing,
-            4 => Stage::Freeing,
+            1 => Stage::Picking,
+            2 => Stage::Withdrawing,
+            3 => Stage::Copying,
+            4 => Stage::Lent,
+            5 => Stage::Closing,
+            6 => Stage::Freeing,
             _ => return None,
         };
         let possible = if stage == Stage::Idle {

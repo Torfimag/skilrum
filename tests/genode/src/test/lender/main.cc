@@ -44,27 +44,39 @@ namespace Lender {
 }
 
 
-/* the memory that is lent */
+/* the memory that is lent. Does not exist until the logic asks for it */
 struct Lender::Copy : Noncopyable
 {
 	static constexpr size_t SIZE = 4096;
 
+	Env                          &_env;
+	Attached_rom_dataspace const &_token;
+
 	Constructible<Attached_ram_dataspace> _ram { };
 
 	Copy(Env &env, Attached_rom_dataspace const &token)
+	: _env(env), _token(token) { }
+
+	bool exists() const { return _ram.constructed(); }
+
+	void make()
 	{
-		_ram.construct(env.ram(), env.rm(), SIZE);
-		copy_cstring(_ram->local_addr<char>(), token.local_addr<char const>(),
-		             min(size_t(SIZE), token.size()));
+		_ram.construct(_env.ram(), _env.rm(), SIZE);
+		copy_cstring(_ram->local_addr<char>(), _token.local_addr<char const>(),
+		             min(size_t(SIZE), _token.size()));
 	}
 
 	Dataspace_capability cap() const
 	{
-		return _ram.constructed() ? Dataspace_capability(_ram->cap())
-		                          : Dataspace_capability();
+		return exists() ? Dataspace_capability(_ram->cap())
+		                : Dataspace_capability();
 	}
 
-	/* core removes the memory from every address space it is attached to */
+	/*
+	 * Core removes the memory from every address space it is attached to, waits
+	 * until no processor core can reach it, and fills it with zeros before
+	 * anyone else can get it.
+	 */
 	void free() { _ram.destruct(); }
 };
 
@@ -144,9 +156,20 @@ struct Lender::Shell : Noncopyable
 			/* an answer to another request, or for another viewer, must not count */
 			event(Event::CONFIRM, { id.viewer, id.request + 1 });
 			event(Event::CONFIRM, { id.viewer + 1, id.request });
-			log(_lent.viewer ? "wrong answer accepted" : "wrong answers ignored");
+			log(_copy.exists() ? "wrong answer accepted" : "wrong answers ignored");
 
 			event(Event::CONFIRM, id);
+			break;
+
+		case Action::CLOSE_PICKER:
+			/* there is no picker here, so it is closed already */
+			event(Event::DECLINE, id);
+			break;
+
+		case Action::COPY:
+			_copy.make();
+			log("copied for viewer ", id.viewer);
+			event(Event::COPIED, id);
 			break;
 
 		case Action::LEND:
@@ -173,6 +196,7 @@ struct Lender::Shell : Noncopyable
 			 * to the file broker, which this program only stands in for.
 			 */
 			_lent = { };
+			log("freeing");
 			_copy.free();
 			log("memory freed");
 			event(Event::FREED, id);
@@ -187,7 +211,6 @@ struct Lender::Shell : Noncopyable
 			log("viewer ", id.viewer, " refused");
 			break;
 
-		case Action::CLOSE_PICKER:
 		case Action::NOTHING:
 			break;
 		}

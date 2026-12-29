@@ -7,7 +7,7 @@
 #![cfg_attr(not(test), no_std)]
 
 use logic::loan::{Action, Event, Id, Loan, TIME_TO_LET_GO_MS};
-use logic::name;
+use logic::name::{self, Shown};
 
 /// Which viewer and request. Same layout as `Logic::Id` in `logic.h`.
 #[repr(C)]
@@ -34,6 +34,16 @@ pub struct RawStep {
     /// Which viewer and request the action is about.
     pub id: RawId,
 }
+
+/// What `out` holds. Same layout as `Logic::Shown` in `logic.h`.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RawShown {
+    pub kind: u32,
+    pub length: usize,
+}
+
+const NOTHING: RawShown = RawShown { kind: 0, length: 0 };
 
 impl From<RawId> for Id {
     fn from(RawId { viewer, request }: RawId) -> Self {
@@ -62,10 +72,12 @@ pub extern "C" fn logic_loan_step(loan: RawLoan, event: u32, id: RawId) -> RawSt
         1 => Event::Ask { viewer },
         2 => Event::Confirm(id),
         3 => Event::Decline(id),
-        4 => Event::TakeBack(id),
-        5 => Event::TimeUp(id),
-        6 => Event::Freed(id),
-        7 => Event::ViewerGone { viewer },
+        4 => Event::Copied(id),
+        5 => Event::CopyFailed(id),
+        6 => Event::TakeBack(id),
+        7 => Event::TimeUp(id),
+        8 => Event::Freed(id),
+        9 => Event::ViewerGone { viewer },
         _ => return raw_step(state, Action::Nothing),
     };
     let action = state.step(event);
@@ -78,11 +90,12 @@ fn raw_step(loan: Loan, action: Action) -> RawStep {
         Action::Nothing => (0, Id::default()),
         Action::OpenPicker(id) => (1, id),
         Action::ClosePicker(id) => (2, id),
-        Action::Lend(id) => (3, id),
-        Action::Refuse(id) => (4, id),
-        Action::Notify(id) => (5, id),
-        Action::Free(id) => (6, id),
-        Action::ShowRemoved(id) => (7, id),
+        Action::Copy(id) => (3, id),
+        Action::Lend(id) => (4, id),
+        Action::Refuse(id) => (5, id),
+        Action::Notify(id) => (6, id),
+        Action::Free(id) => (7, id),
+        Action::ShowRemoved(id) => (8, id),
     };
     RawStep {
         loan: RawLoan {
@@ -101,7 +114,7 @@ pub extern "C" fn logic_time_to_let_go_ms() -> u32 {
     TIME_TO_LET_GO_MS
 }
 
-/// See `logic::name::show`. Returns 0 if a pointer is null.
+/// See `logic::name::show`. Shows nothing if a pointer is null.
 ///
 /// # Safety
 ///
@@ -116,10 +129,10 @@ pub unsafe extern "C" fn logic_show_name(
     name_len: usize,
     out: *mut u8,
     out_len: usize,
-) -> usize {
+) -> RawShown {
     const MAX: usize = isize::MAX as usize;
     if name.is_null() || out.is_null() || name_len > MAX || out_len > MAX {
-        return 0;
+        return NOTHING;
     }
     // SAFETY: not null and not too long, as checked above. The caller promises
     // that the bytes can be read and that nobody changes them.
@@ -127,7 +140,11 @@ pub unsafe extern "C" fn logic_show_name(
     // SAFETY: as above, and the caller promises that it does not overlap `name`.
     // The logic only writes to it, so it does not matter what it holds before.
     let out = unsafe { core::slice::from_raw_parts_mut(out, out_len) };
-    name::show(name, out)
+    match name::show(name, out) {
+        Shown::Nothing => NOTHING,
+        Shown::Whole(length) => RawShown { kind: 1, length },
+        Shown::Cut(length) => RawShown { kind: 2, length },
+    }
 }
 
 /// The logic must not be able to panic. This function calls one that does not

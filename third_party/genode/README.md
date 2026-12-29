@@ -5,7 +5,7 @@ from Genode during a build, so it can be repeated even if the source moves.
 
 | Folder | What | Version | How it is checked |
 |---|---|---|---|
-| `archives/` | Kernel, init, timer and interfaces, as binaries and as source | Sculpt OS 26.10.2 | Signed by Genode Labs. `./test 2` checks every signature before it builds |
+| `archives/` | Kernel, init, timer and interfaces, as binaries and as source, and the fonts | Sculpt OS 26.10.2 | Signed by Genode Labs. `./test 2` checks every signature before it builds |
 | `tree/` | Genode's build system and run tool, unchanged | Tag `sculpt-26.10.1`, commit `22f087701d07d414fc5a036182b472971d72cc47` | Not signed. Compare with the commit, see below |
 | `pubkey` | Genode Labs Depot 17.05, `6566 131D 7AD8 13BA 544B A91B DA43 9C67 842B 4F25` | | From `repos/gems/sculpt/depot/genodelabs/` in the same commit |
 
@@ -23,4 +23,5 @@ git clone --depth 1 --branch sculpt-26.10.1 https://codeberg.org/genodelabs/geno
 diff -r third_party/genode/tree genode | grep -v '^Only in genode'   # no output = same
 ```
 
-Nothing here is ours. The licence is Genode's, see `tree/LICENSE` and `NOTICE`.
+Nothing here is ours. The licence is Genode's, see `tree/LICENSE`. The fonts and the
+boot helper have their own, see `NOTICE`.

@@ -1,5 +1,6 @@
 # A file is lent out and taken back, while another program tries to get it too.
-# LOAN_REVOKE, LOAN_TO_ANYONE and READER_OBEY select the case.
+# LOAN_REVOKE, LOAN_TO_ANYONE, READER_OBEY and READER_PAUSE select the case. With
+# more than one of CORES the reader gets the last one for itself.
 
 source [file dirname [info script]]/common.inc
 
@@ -9,7 +10,8 @@ set lender [start lender test-lender "
 
 set reader [start reader test-reader "
     + service ROM | label: loan | + child lender
-    + service Timer | + child timer" "| obey: [given READER_OBEY]"]
+    + service Timer | + child timer" "| obey: [given READER_OBEY] | pause: [given READER_PAUSE]" \
+    "" [expr {[given CORES] - 1}]]
 
 set outsider [start outsider test-outsider "
     + service ROM | label: loan | + child lender
@@ -18,5 +20,5 @@ set outsider [start outsider test-outsider "
 create_boot_directory
 install_genode
 install_text token [given TOKEN]
-install_config "config[parent_provides][start_timer]$lender$reader$outsider\n-\n"
+install_config "config[affinity_space [given CORES]][parent_provides][start_timer]$lender$reader$outsider\n-\n"
 build_boot_image { test-lender test-reader test-outsider }

@@ -71,7 +71,10 @@ class Buffer
  * Names
  */
 
-static std::string show(std::string const &name, size_t out_length)
+struct Result { Logic::Kind kind; std::string text; };
+
+
+static Result show(std::string const &name, size_t out_length)
 {
 	static Buffer in_buffer, out_buffer;
 
@@ -79,12 +82,13 @@ static std::string show(std::string const &name, size_t out_length)
 	char *out = out_buffer.place(out_length);
 	memcpy(in, name.data(), name.size());
 
-	size_t const length = Logic::logic_show_name(in, name.size(), out, out_length);
+	Logic::Shown const shown = Logic::logic_show_name(in, name.size(), out, out_length);
 
-	CHECK(length <= out_length);
+	CHECK(shown.length <= out_length);
+	CHECK((shown.kind == Logic::Kind::NOTHING) == (shown.length == 0));
 	CHECK(memcmp(in, name.data(), name.size()) == 0);
 	CHECK(in_buffer.untouched_before(in) && out_buffer.untouched_before(out));
-	return std::string(out, length);
+	return { shown.kind, std::string(out, shown.length) };
 }
 
 
@@ -150,21 +154,28 @@ static void check_name(std::string const &name, size_t out_length)
 {
 	static std::string const cut_mark = "\u2026";
 
-	/* with plenty of room, two different names never look the same */
-	std::string const full = show(name, name.size()*10);
+	using Logic::Kind;
+
+	/* there is always room for all of it here, and then two different names
+	   never look the same */
+	Result const whole = show(name, name.size()*Logic::ROOM_PER_BYTE);
+	std::string const &full = whole.text;
+	CHECK(whole.kind == (name.empty() ? Kind::NOTHING : Kind::WHOLE));
 	CHECK(read_back(full) == name);
 	CHECK(full.empty() || full.back() != ' ');
 
-	std::string const shown = show(name, out_length);
+	Result const result = show(name, out_length);
+	std::string const &shown = result.text;
 	if (full.size() <= out_length) {
-		CHECK(shown == full);
+		CHECK(result.kind == whole.kind && shown == full);
 		return;
 	}
 	/* too little room: a true start of the name and a mark, or nothing at all */
 	if (out_length < cut_mark.size()) {
-		CHECK(shown.empty());
+		CHECK(result.kind == Kind::NOTHING);
 		return;
 	}
+	CHECK(result.kind == Kind::CUT);
 	CHECK(shown.size() >= cut_mark.size());
 	std::string const start = shown.substr(0, shown.size() - cut_mark.size());
 	CHECK(shown == start + cut_mark);
@@ -185,7 +196,7 @@ static void check_loan(uint8_t const *data, size_t size)
 {
 	using namespace Logic;
 
-	enum { FREE, ASKED, LENT, CLOSING, FREEING } now = FREE;
+	enum { FREE, PICKING, WITHDRAWN, COPYING, LENT, CLOSING, FREEING } now = FREE;
 
 	Loan     loan { };
 	Id       current { };      /* the last request that was given a number */
@@ -199,14 +210,14 @@ static void check_loan(uint8_t const *data, size_t size)
 		/* the shell's memory is damaged so that it cannot be right */
 		bool const damaged = data[i] >= 0xfc;
 		switch (data[i]) {
-		case 0xfc: loan = { .stage = 5u + data[i + 1], .now = current };         break;
-		case 0xfd: loan = { .stage = 1u + data[i + 1] % 4, .now = { 0, 7 } };    break;
-		case 0xfe: loan = { .stage = 1u + data[i + 1] % 4, .now = { 7, 0 } };    break;
+		case 0xfc: loan = { .stage = 7u + data[i + 1], .now = current };         break;
+		case 0xfd: loan = { .stage = 1u + data[i + 1] % 6, .now = { 0, 7 } };    break;
+		case 0xfe: loan = { .stage = 1u + data[i + 1] % 6, .now = { 7, 0 } };    break;
 		case 0xff: loan = { .stage = 0, .now = { 1u + data[i + 1], 7 } };        break;
 		default: break;
 		}
 
-		Event const event = Event(data[i] % 9);   /* 0 and 8 do not exist */
+		Event const event = Event(data[i] % 11);   /* 0 and 10 do not exist */
 
 		unsigned const viewers[]  { current.viewer, 1, 2, 0, ~0u };
 		unsigned const requests[] { current.request, current.request - 1,
@@ -234,26 +245,47 @@ static void check_loan(uint8_t const *data, size_t size)
 				CHECK(!ended);
 				current  = about = { id.viewer, current.request + 1 };
 				expected = Action::OPEN_PICKER;
-				now      = ASKED;
+				now      = PICKING;
 			} else {
 				expected = Action::REFUSE;
 				about    = { id.viewer, 0 };
 			}
 		}
-		else if (event == Event::CONFIRM && now == ASKED && right) {
-			expected = Action::LEND;         now = LENT; }
-		else if (event == Event::DECLINE && now == ASKED && right) {
-			expected = Action::REFUSE;       now = FREE; }
-		else if (event == Event::VIEWER_GONE && now == ASKED && its) {
-			expected = Action::CLOSE_PICKER; now = FREE; }
-		else if (event == Event::TAKE_BACK && now == LENT && right) {
-			expected = Action::NOTIFY;       now = CLOSING; }
-		else if ((event == Event::VIEWER_GONE && its && (now == LENT || now == CLOSING))
-		      || (event == Event::TIME_UP   && right && now == CLOSING)
-		      || (event == Event::TAKE_BACK && right && now == CLOSING)) {
-			expected = Action::FREE;         now = FREEING; }
-		else if (event == Event::FREED && now == FREEING && right) {
-			expected = Action::SHOW_REMOVED; now = FREE; }
+		else if (event == Event::VIEWER_GONE && its) {
+			if (now == PICKING) {
+				expected = Action::CLOSE_PICKER; now = WITHDRAWN; }
+			if (now == COPYING || now == LENT || now == CLOSING) {
+				expected = Action::FREE;         now = FREEING; }
+		}
+		else if (right) {
+			switch (event) {
+			case Event::CONFIRM:
+				if (now == PICKING)   { expected = Action::COPY;   now = COPYING; }
+				if (now == WITHDRAWN) { now = FREE; }
+				break;
+			case Event::DECLINE:
+				if (now == PICKING)   { expected = Action::REFUSE; now = FREE; }
+				if (now == WITHDRAWN) { now = FREE; }
+				break;
+			case Event::COPIED:
+				if (now == COPYING)   { expected = Action::LEND;   now = LENT; }
+				break;
+			case Event::COPY_FAILED:
+				if (now == COPYING)   { expected = Action::REFUSE; now = FREE; }
+				break;
+			case Event::TAKE_BACK:
+				if (now == CLOSING)   { expected = Action::FREE;   now = FREEING; }
+				if (now == LENT)      { expected = Action::NOTIFY; now = CLOSING; }
+				break;
+			case Event::TIME_UP:
+				if (now == CLOSING)   { expected = Action::FREE;   now = FREEING; }
+				break;
+			case Event::FREED:
+				if (now == FREEING)   { expected = Action::SHOW_REMOVED; now = FREE; }
+				break;
+			default: break;
+			}
+		}
 
 		CHECK(step.action == expected);
 		CHECK(step.id == (expected == Action::NOTHING ? Id { } : about));

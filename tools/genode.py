@@ -43,6 +43,7 @@ VERSIONS = {
     "api/report_session": "2024-08-28",
     "api/sandbox": "2025-12-11",
     "api/timer_session": "2026-08-24",
+    "raw/ttf-bitstream-vera-minimal": "2019-02-25",
 }
 
 # Genode Labs Depot 17.05 <depot@genode.org>
