@@ -54,9 +54,10 @@ or trusting the system can judge it fairly.
 
 ## How AI changes reach the repository
 
-The assistant commits from its own, clearly identified GitHub account and
-opens pull requests. Changes to the default branch require the owner's
-approval. Nothing is merged without a human deciding to merge it.
+The assistant works on branches of its own and opens pull requests. Its
+commits end with `Assisted-by: Claude`. For now they reach GitHub through
+the owner's account, and a separate account is being set up. Nothing is
+merged without a human deciding to merge it.
 
 ## Why we are open about this
 
@@ -71,7 +72,7 @@ spot could appear in all three at once. Against that:
 
 - **Twin tests:** each behaviour is tested in at least two independent
   places.
-- **Injected faults** from a different AI, to check the tests catch real
-  mistakes.
+- **Injected faults**, to check the tests catch real mistakes. So far the
+  assistant has chosen them itself. From milestone P2 a different AI does.
 - **A human reads the permission core**, where a mistake matters most.
 - **Independent external review** before release 0.6.

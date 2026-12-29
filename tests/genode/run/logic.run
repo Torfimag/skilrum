@@ -1,0 +1,8 @@
+# The Rust logic, called on Genode.
+
+source [file dirname [info script]]/common.inc
+
+create_boot_directory
+install_genode
+install_config "config[parent_provides][start logic test-logic]\n-\n"
+build_boot_image test-logic

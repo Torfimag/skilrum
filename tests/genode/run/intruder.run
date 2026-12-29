@@ -1,7 +1,7 @@
 # The same intruder several times. The first has no right beyond "public".
 # Each twin has exactly one more, and must succeed with that one alone.
 
-source [file dirname [info script]]/skilrum.inc
+source [file dirname [info script]]/common.inc
 
 proc intruder { name {route ""} } {
 	if {$route != ""} { set route "\n    + service $route" }

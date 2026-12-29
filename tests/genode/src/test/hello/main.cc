@@ -10,5 +10,5 @@
 
 void Component::construct(Genode::Env &)
 {
-	Genode::log("Hello from Skilrum");
+	Genode::log("Hello from our own program");
 }

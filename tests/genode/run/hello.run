@@ -1,6 +1,6 @@
 # One program of ours on Genode's own kernel.
 
-source [file dirname [info script]]/skilrum.inc
+source [file dirname [info script]]/common.inc
 
 create_boot_directory
 install_genode

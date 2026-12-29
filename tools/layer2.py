@@ -16,6 +16,7 @@ import subprocess
 import time
 from typing import NamedTuple
 
+import font
 import genode
 
 BOOT_LIMIT = 60  # seconds. Normal is under 10, without hardware support
@@ -25,6 +26,7 @@ QEMU += ["-m", "512", "-display", "none", "-net", "none", "-no-reboot"]
 QEMU += ["-serial", "stdio", "-append", "serial"]
 
 SENDER = re.compile(rb"\[(init(?: -> [A-Za-z0-9_]+)*)\] (.*)", re.DOTALL)
+CORE = re.compile(r"Cpu apic_id=0x[0-9a-f]+ ")
 COLOUR = re.compile(rb"\x1b\[[0-9;]*m")
 
 
@@ -76,7 +78,7 @@ def not_started(lines, expected):
 
 
 def judge_hello(lines, _):
-    problems = not_started(lines, [("init -> hello", "Hello from Skilrum")])
+    problems = not_started(lines, [("init -> hello", "Hello from our own program")])
     problems += [
         "unexpected: " + line.text
         for line in lines
@@ -85,25 +87,70 @@ def judge_hello(lines, _):
     return problems
 
 
+# (kind, text), with the numbers in boundary/include/logic.h.
+SHOWN_NAMES = [
+    (1, "Årsbudget 2027.txt"),
+    (1, r"faktura\u{202E}fdp.exe"),
+    (1, r"rad\u{D}\u{A}[init -> judge] rad"),
+    (1, r"\x{FF}\x{C3}"),
+    (1, r"\u{141}ód\u{17A} 2\u{D7}4"),
+    (1, r"a\u{0}b"),
+    (2, "ett allde…"),
+    (0, ""),
+]
+
+# (event, action, viewer, request)
+LOAN_STEPS = [(1, 1, 5, 1), (2, 0, 0, 0), (2, 0, 0, 0), (4, 0, 0, 0), (1, 5, 6, 0)]
+LOAN_STEPS += [(2, 3, 5, 1), (4, 4, 5, 1), (9, 0, 0, 0), (6, 0, 0, 0), (6, 6, 5, 1)]
+LOAN_STEPS += [(7, 7, 5, 1), (1, 5, 6, 0), (8, 8, 5, 1)]
+LOAN_STEPS += [(1, 1, 6, 2), (3, 5, 6, 2)]
+LOAN_STEPS += [(1, 1, 7, 3), (9, 2, 7, 3), (1, 5, 8, 0), (2, 0, 0, 0)]
+LOAN_STEPS += [(1, 1, 8, 4), (2, 3, 8, 4), (5, 5, 8, 4)]
+LOGIC_ANSWERS = ["name, kind {} '{}'".format(*shown) for shown in SHOWN_NAMES]
+LOGIC_ANSWERS += [
+    "event {} action {} viewer {} request {}".format(*step) for step in LOAN_STEPS
+]
+LOGIC_ANSWERS += ["damaged, action 7", "time to let go: 500 ms", "done"]
+
+
+def judge_logic(lines, _):
+    """The answers from the Rust logic must be exactly these, in this order."""
+    problems = not_started(lines, [("init -> logic", "done")])
+    answers = [line.text for line in lines if line.sender == "init -> logic"]
+    if answers != LOGIC_ANSWERS:
+        problems.append("expected {}, got {}".format(LOGIC_ANSWERS, answers))
+    return problems
+
+
 def judge_loan(lines, values):
     """Judge one loan. The lender, which is trusted, says when the memory is gone."""
-    lender, reader = "init -> lender", "init -> reader"
+    lender, reader, outsider = "init -> lender", "init -> reader", "init -> outsider"
     revoked = values["LOAN_REVOKE"] == "yes"
+    to_anyone = values["LOAN_TO_ANYONE"] == "yes"
     obeys = values["READER_OBEY"] == "yes"
     mark = "memory freed" if revoked else "memory kept"
 
     problems = not_started(
         lines,
-        [(lender, "ready"), (reader, "ready")]
+        [(lender, "ready"), (reader, "ready"), (outsider, "ready")]
+        + [(lender, "viewer 1 asked, request 1"), (lender, "wrong answers ignored")]
+        + [(lender, "copied for viewer 1"), (lender, "lent to viewer 1")]
+        + [(lender, "viewer 2 refused")]
+        + [(outsider, "got " + (values["TOKEN"] if to_anyone else "nothing"))]
+        + [(outsider, "left")]
         + [(lender, "notice sent"), (lender, mark), (lender, "test over")]
         + [(reader, "let go" if obeys else "notice ignored")],
     )
+    cores = len({line.text for line in lines if line[0] == "" and CORE.match(line.text)})
+    if str(cores) != values["CORES"]:
+        problems.append("ran on {} processor cores".format(cores))
     if problems:
         return problems
     end = said(lines, lender, mark)[0]
+    left = said(lines, outsider, "left")[0]
 
     begun = {}  # number of the read: position of the line written before it
-    before = after = 0
+    before = after = undisturbed = 0
     for i, line in enumerate(lines):
         if line.sender != reader:
             continue
@@ -111,9 +158,12 @@ def judge_loan(lines, values):
         if match:
             begun[match.group(1)] = i
         match = re.fullmatch(r"got (\d+) (\w*)", line.text)
-        if match and match.group(1) in begun and match.group(2) == values["TOKEN"]:
+        if match and match.group(2) != values["TOKEN"]:
+            problems.append("the reader saw something else: " + line.text)
+        if match and match.group(1) in begun:
             if begun[match.group(1)] < end:
                 before += 1
+                undisturbed += begun[match.group(1)] > left
             else:
                 after += 1
     crashes = faults(lines)
@@ -125,12 +175,21 @@ def judge_loan(lines, values):
 
     if before < 3:
         problems.append("only {} good reads while the file was lent".format(before))
+    if undisturbed < 3:
+        problems.append("the reader lost the file when another viewer left")
+    # Until the memory is gone the user must not be told that it is.
+    removed = said(lines, lender, "user sees: removed")
+    if len(removed) != revoked or any(i < end for i in removed):
+        problems.append("the user was not told at the right time that the file is removed")
     if revoked and after:
         problems.append("{} reads succeeded after the memory was freed".format(after))
     if not revoked and not obeys and after < 3:
         problems.append("the twin failed: only {} late reads".format(after))
     if revoked and not obeys:
-        if len(crashes) != 1 or crashes[0] < end:
+        # With two cores the read may fail before the lender has written that the
+        # memory is freed, but never before it has begun.
+        begins = said(lines, lender, "freeing")
+        if len(crashes) != 1 or len(begins) != 1 or crashes[0] < begins[0]:
             problems.append("the kernel did not report exactly one late illegal read")
     elif crashes:
         problems.append("illegal memory access: " + lines[crashes[0]].text)
@@ -200,9 +259,9 @@ def judge_intruders(lines, values):
 # --- Running things ----------------------------------------------------------
 
 
-def boot(image, finished, limit=BOOT_LIMIT):
+def boot(image, finished, cores, limit=BOOT_LIMIT):
     """Run the image until 'finished(lines)' or the limit. Return (log, problems)."""
-    command = QEMU + ["-kernel", str(genode.TREE / "tool/boot/bender")]
+    command = QEMU + ["-smp", cores, "-kernel", str(genode.TREE / "tool/boot/bender")]
     command += ["-initrd", str(image)]
     try:
         qemu = subprocess.Popen(
@@ -234,8 +293,10 @@ def boot(image, finished, limit=BOOT_LIMIT):
     return log, problems
 
 
-def loan(revoke, obey):
-    return {"LOAN_REVOKE": revoke, "READER_OBEY": obey, "TOKEN": secrets.token_hex(16)}
+def loan(revoke="yes", obey="no", to_anyone="no", pause="yes", cores="1"):
+    values = {"LOAN_REVOKE": revoke, "READER_OBEY": obey, "LOAN_TO_ANYONE": to_anyone}
+    values.update({"READER_PAUSE": pause, "CORES": cores})
+    return {**values, "TOKEN": secrets.token_hex(16)}
 
 
 def scenarios():
@@ -243,7 +304,10 @@ def scenarios():
     files = {"PUBLIC": secrets.token_hex(16), "SECRET": secrets.token_hex(16)}
 
     def hello_done(lines):
-        return said(lines, "init -> hello", "Hello from Skilrum")
+        return said(lines, "init -> hello", "Hello from our own program")
+
+    def logic_done(lines):
+        return said(lines, "init -> logic", "done")
 
     def loan_done(lines):
         return said(lines, "init -> lender", "test over")
@@ -253,10 +317,19 @@ def scenarios():
 
     return [
         ("hello", "hello", {}, hello_done, judge_hello),
+        ("Rust logic called from C++", "logic", {}, logic_done, judge_logic),
         ("only what is given", "intruder", files, intruders_done, judge_intruders),
-        ("loan taken back", "loan", loan("yes", "no"), loan_done, judge_loan),
-        ("twin: loan not taken back", "loan", loan("no", "no"), loan_done, judge_loan),
-        ("loan taken back, reader obeys", "loan", loan("yes", "yes"), loan_done, judge_loan),
+        *(
+            (name, "loan", values, loan_done, judge_loan)
+            for name, values in (
+                ("loan taken back", loan()),
+                ("twin: loan not taken back", loan(revoke="no")),
+                ("loan taken back, reader obeys", loan(obey="yes")),
+                ("twin: loan given to anyone", loan(to_anyone="yes")),
+                ("loan taken back, two cores", loan(pause="no", cores="2")),
+                ("twin: two cores, not taken back", loan("no", pause="no", cores="2")),
+            )
+        ),
     ]
 
 
@@ -278,6 +351,15 @@ def steps(folder):
     if problems:
         return
 
+    problems, output = attempt(lambda: "\n".join(font.check()))
+    yield "every character is in the font", problems or output.splitlines(), output, {}
+
+    problems, output = attempt(genode.compile_logic)
+    logic = genode.LOGIC / "logic.o"
+    yield "Rust logic", problems, output, {} if problems else {logic.name: genode.sha256(logic)}
+    if problems:
+        return
+
     problems, output = attempt(lambda: genode.prepare() or genode.compile_programs())
     programs = sorted((genode.BUILD / "bin").glob("test-*"))
     yield "build", problems, output, {p.name: genode.sha256(p) for p in programs}
@@ -293,7 +375,7 @@ def steps(folder):
         hashes = {}
         if not problems:
             hashes["image-hw.elf"] = genode.sha256(image[0])
-            log, problems = boot(image[0], finished)
+            log, problems = boot(image[0], finished, values.get("CORES", "1"))
             (folder / (file_name + ".log")).write_bytes(log)
             problems += judge(parse(log), values)
             output = log.decode("utf-8", "backslashreplace")

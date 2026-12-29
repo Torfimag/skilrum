@@ -6,6 +6,9 @@
  * Config: obey="no"  ignores the request to let go and keeps reading, like a
  *                    viewer that an attacker has taken over.
  *         obey="yes" lets go when it is told to and carries on without the file.
+ *         pause="no" reads without a pause from the moment it is told to let go.
+ *                    On a processor core of its own it is then surely reading
+ *                    when the memory is freed.
  *
  * Each read gives two lines, one before and one after. Without the first line
  * a read made before the memory was freed could be mistaken for a later one,
@@ -38,7 +41,8 @@ struct Reader::Main
 
 	Attached_rom_dataspace _config { _env, "config" };
 
-	bool const _obey = _config.node().attribute_value("obey", false);
+	bool const _obey  = _config.node().attribute_value("obey", false);
+	bool const _pause = _config.node().attribute_value("pause", true);
 
 	Rom_connection _rom { _env, "loan" };
 
@@ -48,14 +52,32 @@ struct Reader::Main
 
 	unsigned _count = 0;
 
+	void _read(unsigned times)
+	{
+		_count++;
+
+		log("reads ", _count);
+
+		/* 'volatile' makes sure that every byte is fetched from memory now */
+		char text[33] { };
+		char const volatile * const from = _loan->local_addr<char const volatile>();
+		for (unsigned n = 0; n < times; n++)
+			for (unsigned i = 0; i < sizeof(text) - 1; i++)
+				text[i] = from[i];
+
+		log("got ", _count, " ", Cstring(text, sizeof(text) - 1));
+	}
+
 	void _handle_notice()
 	{
-		if (!_obey) {
-			log("notice ignored");
+		if (_obey) {
+			_loan.destruct();
+			log("let go");
 			return;
 		}
-		_loan.destruct();
-		log("let go");
+		log("notice ignored");
+		while (!_pause)
+			_read(100'000);
 	}
 
 	Signal_handler<Main> _notice_handler {
@@ -63,22 +85,12 @@ struct Reader::Main
 
 	void _handle_period(Duration)
 	{
-		_count++;
-
-		if (!_loan.constructed()) {
-			log("alive ", _count);
+		if (_loan.constructed()) {
+			_read(1);
 			return;
 		}
-
-		log("reads ", _count);
-
-		/* 'volatile' makes sure that every byte is fetched from memory now */
-		char text[33] { };
-		char const volatile * const from = _loan->local_addr<char const volatile>();
-		for (unsigned i = 0; i < sizeof(text) - 1; i++)
-			text[i] = from[i];
-
-		log("got ", _count, " ", Cstring(text, sizeof(text) - 1));
+		_count++;
+		log("alive ", _count);
 	}
 
 	Timer::Periodic_timeout<Main> _period {

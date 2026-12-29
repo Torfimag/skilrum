@@ -2,6 +2,7 @@
 
 import unittest
 
+import genode
 import layer2
 
 SECRET = "5ec4e7" * 5 + "00"
@@ -13,23 +14,49 @@ def log(*rows):
     return layer2.parse("".join(row + "\r\n" for row in rows).encode("utf-8"))
 
 
-def loan_log(late=(), mark="memory freed", end=(), notice="notice ignored"):
-    token = "cd" * 16
-    rows = [KERNEL, "[init -> lender] ready", "[init -> reader] ready"]
-    for n in range(1, 5):
-        rows += ["[init -> reader] reads %d" % n, "[init -> reader] got %d %s" % (n, token)]
+TOKEN = "cd" * 16
+START = ["ready", "viewer 1 asked, request 1", "wrong answers ignored"]
+START += ["copied for viewer 1", "lent to viewer 1"]
+START = ["[init -> lender] " + text for text in START]
+START += ["[init -> reader] ready", "[init -> outsider] ready"]
+REMOVED = "[init -> lender] user sees: removed"
+
+
+def reads(first, last):
+    return [
+        "[init -> reader] {}".format(text)
+        for n in range(first, last + 1)
+        for text in ("reads %d" % n, "got %d %s" % (n, TOKEN))
+    ]
+
+
+def loan_log(
+    late=(),
+    mark="memory freed",
+    notice="notice ignored",
+    outsider="nothing",
+    undisturbed=4,
+    removed=(REMOVED,),
+    cores=1,
+    early=(),
+):
+    rows = ["Cpu apic_id=0x%x [0:0:0:0:%d:0] " % (n, n) for n in range(cores)]
+    rows += [KERNEL, *START, *reads(1, 4), "[init -> lender] viewer 2 refused"]
+    rows += ["[init -> outsider] got " + outsider, "[init -> outsider] left"]
+    rows += reads(5, 4 + undisturbed)
     rows += ["[init -> lender] notice sent", "[init -> reader] " + notice]
-    rows += ["[init -> lender] " + mark, *late, "[init -> lender] test over", *end]
+    rows += ["[init -> lender] freeing", *early]
+    rows += ["[init -> lender] " + mark, *removed, *late, "[init -> lender] test over"]
     return log(*rows)
 
 
-LATE_READS = [
-    row
-    for n in range(5, 9)
-    for row in ("[init -> reader] reads %d" % n, "[init -> reader] got %d %s" % (n, "cd" * 16))
-]
-FAULT = ["[init -> reader] reads 5", "\x1b[31mError: illegal READ at address 0x1000\x1b[0m"]
-ALIVE = ["[init -> reader] alive %d" % n for n in range(5, 9)]
+def loan_values(*arguments, token=TOKEN, **named):
+    return {**layer2.loan(*arguments, **named), "TOKEN": token}
+
+
+LATE_READS = reads(9, 12)
+FAULT = ["[init -> reader] reads 9", "\x1b[31mError: illegal READ at address 0x1000\x1b[0m"]
+ALIVE = ["[init -> reader] alive %d" % n for n in range(9, 13)]
 
 
 def intruder_log(change=None):
@@ -66,7 +93,7 @@ class Parse(unittest.TestCase):
 
 
 class Hello(unittest.TestCase):
-    good = [KERNEL, "[init -> hello] Hello from Skilrum"]
+    good = [KERNEL, "[init -> hello] Hello from our own program"]
 
     def test_good(self):
         self.assertEqual(layer2.judge_hello(log(*self.good), {}), [])
@@ -75,7 +102,7 @@ class Hello(unittest.TestCase):
         self.assertTrue(layer2.judge_hello([], {}))
 
     def test_wrong_sender_is_red(self):
-        rows = [KERNEL, "[init -> other] Hello from Skilrum"]
+        rows = [KERNEL, "[init -> other] Hello from our own program"]
         self.assertTrue(layer2.judge_hello(log(*rows), {}))
 
     def test_error_from_init_is_red(self):
@@ -83,13 +110,45 @@ class Hello(unittest.TestCase):
         self.assertTrue(layer2.judge_hello(log(*rows), {}))
 
 
+class Logic(unittest.TestCase):
+    def judge(self, change=lambda rows: rows):
+        rows = list(layer2.LOGIC_ANSWERS)
+        return layer2.judge_logic(
+            log(KERNEL, *("[init -> logic] " + row for row in change(rows))), {}
+        )
+
+    def test_right_answers_are_green(self):
+        self.assertEqual(self.judge(), [])
+
+    def test_wrong_missing_or_extra_answers_are_red(self):
+        self.assertTrue(self.judge(lambda rows: ["name 'x'"] + rows[1:]))
+        self.assertTrue(self.judge(lambda rows: rows[1:]))
+        self.assertTrue(self.judge(lambda rows: rows[:3] + ["x"] + rows[3:]))
+        self.assertTrue(self.judge(lambda rows: rows[:-1]))
+
+    def test_logic_that_can_panic_is_red(self):
+        output = "                 U memcpy\n                 U the_logic_can_panic\n"
+        missing = genode.missing_symbols(output)
+        self.assertEqual(len(genode.judge_logic_symbols(missing)), 1)
+
+    def test_logic_with_an_unknown_need_is_red(self):
+        self.assertEqual(genode.judge_logic_symbols({"memcpy"}), [])
+        self.assertTrue(genode.judge_logic_symbols({"malloc"}))
+
+
 class Loan(unittest.TestCase):
     def judge(self, revoke, obey, *arguments, **named):
-        values = {"LOAN_REVOKE": revoke, "READER_OBEY": obey, "TOKEN": "cd" * 16}
-        return layer2.judge_loan(loan_log(*arguments, **named), values)
+        return layer2.judge_loan(loan_log(*arguments, **named), loan_values(revoke, obey))
 
     def test_fault_after_freeing_is_green(self):
         self.assertEqual(self.judge("yes", "no", FAULT), [])
+
+    def test_fault_while_freeing_is_green_but_not_before(self):
+        self.assertEqual(self.judge("yes", "no", early=FAULT), [])
+        lines = loan_log(early=FAULT)
+        i = layer2.said(lines, "init -> lender", "freeing")[0]
+        lines.append(lines.pop(i))
+        self.assertTrue(layer2.judge_loan(lines, loan_values()))
 
     def test_read_after_freeing_is_red(self):
         self.assertTrue(self.judge("yes", "no", LATE_READS + FAULT))
@@ -103,17 +162,16 @@ class Loan(unittest.TestCase):
 
     def test_line_delayed_by_an_interruption_is_not_a_late_read(self):
         lines = loan_log(FAULT)
-        i = layer2.said(lines, "init -> reader", "got 4 " + "cd" * 16)[0]
+        i = layer2.said(lines, "init -> reader", "got 8 " + TOKEN)[0]
         end = layer2.said(lines, "init -> lender", "memory freed")[0]
         lines.insert(end + 1, lines.pop(i))
-        values = {"LOAN_REVOKE": "yes", "READER_OBEY": "no", "TOKEN": "cd" * 16}
-        self.assertEqual(layer2.judge_loan(lines, values), [])
+        self.assertEqual(layer2.judge_loan(lines, loan_values()), [])
 
     def test_twin_that_reads_on_is_green(self):
-        self.assertEqual(self.judge("no", "no", LATE_READS, "memory kept"), [])
+        self.assertEqual(self.judge("no", "no", LATE_READS, "memory kept", removed=()), [])
 
     def test_twin_that_stops_reading_is_red(self):
-        self.assertTrue(self.judge("no", "no", (), "memory kept"))
+        self.assertTrue(self.judge("no", "no", (), "memory kept", removed=()))
 
     def test_obedient_reader_that_lives_on_is_green(self):
         self.assertEqual(self.judge("yes", "yes", ALIVE, notice="let go"), [])
@@ -122,8 +180,43 @@ class Loan(unittest.TestCase):
         self.assertTrue(self.judge("yes", "yes", FAULT, notice="let go"))
 
     def test_other_content_than_the_token_is_red(self):
-        values = {"LOAN_REVOKE": "yes", "READER_OBEY": "no", "TOKEN": "ef" * 16}
+        self.assertTrue(layer2.judge_loan(loan_log(FAULT), loan_values(token="ef" * 16)))
+
+    def test_file_given_to_another_viewer_is_red(self):
+        self.assertTrue(self.judge("yes", "no", FAULT, outsider=TOKEN))
+
+    def test_twin_that_gives_it_to_anyone(self):
+        values = loan_values(to_anyone="yes")
+        self.assertEqual(layer2.judge_loan(loan_log(FAULT, outsider=TOKEN), values), [])
         self.assertTrue(layer2.judge_loan(loan_log(FAULT), values))
+
+    def test_file_lost_when_another_viewer_leaves_is_red(self):
+        self.assertTrue(self.judge("yes", "no", FAULT, undisturbed=0))
+
+    def test_other_content_after_freeing_is_red(self):
+        late = ["[init -> reader] reads 9", "[init -> reader] got 9 "]
+        self.assertTrue(self.judge("yes", "no", late + FAULT[1:]))
+
+    def test_other_content_before_is_red(self):
+        lines = loan_log(FAULT)
+        i = layer2.said(lines, "init -> reader", "got 4 " + TOKEN)[0]
+        lines[i] = lines[i]._replace(text="got 4 " + "ef" * 16)
+        self.assertTrue(layer2.judge_loan(lines, loan_values()))
+
+    def test_wrong_number_of_cores_is_red(self):
+        two = loan_values(pause="no", cores="2")
+        self.assertEqual(layer2.judge_loan(loan_log(FAULT, cores=2), two), [])
+        self.assertTrue(layer2.judge_loan(loan_log(FAULT, cores=1), two))
+        self.assertTrue(layer2.judge_loan(loan_log(FAULT, cores=2), loan_values()))
+
+    def test_removed_must_be_shown_once_and_after_the_memory_is_freed(self):
+        self.assertTrue(self.judge("yes", "no", FAULT, removed=()))
+        self.assertTrue(self.judge("yes", "no", FAULT, removed=(REMOVED, REMOVED)))
+        self.assertTrue(self.judge("no", "no", LATE_READS, "memory kept"))
+        lines = loan_log(FAULT)
+        i = layer2.said(lines, "init -> lender", "user sees: removed")[0]
+        lines.insert(0, lines.pop(i))
+        self.assertTrue(layer2.judge_loan(lines, loan_values()))
 
 
 class Intruders(unittest.TestCase):

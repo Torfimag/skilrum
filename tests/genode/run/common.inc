@@ -48,13 +48,18 @@ proc parent_provides { } { return {
 #
 # A program without a config stops at once, so it gets one even if it is empty.
 #
-proc start { name binary {routes ""} {config ""} {provides ""} } {
+# 'core' puts it on a certain processor core. That needs 'affinity_space' first.
+#
+proc start { name binary {routes ""} {config ""} {provides ""} {core ""} } {
+	if {$config != ""} { set config " $config" }
 	if {$provides != ""} { set provides "
   + provides | + service $provides" }
+	if {$core != ""} { set core "
+  + affinity | xpos: $core | width: 1" }
 	return "
 + start $name | caps: 120 | ram: 4M
-  + binary $binary$provides
-  + config $config
+  + binary $binary$core$provides
+  + config$config
   + route
     + service ROM | unscoped_label: ld.lib.so | + parent
     + service ROM | unscoped_label: $binary | + parent
@@ -66,3 +71,7 @@ proc start_timer { } { return [start timer timer "
     + service IO_PORT | + parent
     + service IO_MEM  | + parent
     + service IRQ     | + parent" "" Timer] }
+
+# how many processor cores init may place programs on
+proc affinity_space { cores } { return "
++ affinity-space | width: $cores | height: 1" }

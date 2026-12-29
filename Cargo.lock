@@ -3,5 +3,12 @@
 version = 4
 
 [[package]]
+name = "boundary"
+version = "0.0.0"
+dependencies = [
+ "logic",
+]
+
+[[package]]
 name = "logic"
 version = "0.0.0"

@@ -1,5 +1,5 @@
 [workspace]
-members = ["logic"]
+members = ["logic", "boundary"]
 resolver = "3"
 
 [workspace.package]
@@ -12,6 +12,12 @@ publish = false
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+[profile.dev]
+panic = "abort"
+
 [profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
 # Rust turns this off in release builds by default. We test and use the same behaviour.
 overflow-checks = true
