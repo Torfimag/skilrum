@@ -15,9 +15,17 @@
  *         to_anyone="yes" disobeys in another way, and gives the memory to every
  *         viewer that has a session. It is the twin for the program "outsider".
  *
- *         fails="hangs" or "crashes" makes it do so after two seconds, but only
- *         the first time it is started. Then it works as usual. This shows what
- *         is left of the first one when the second one is running.
+ *         copy_fails="room" makes the first copy too big for the memory there is.
+ *         copy_fails="error" makes it fail when it is half done.
+ *
+ *         fails="..." makes something go wrong after two seconds, but only the
+ *         first time it is started. Then it works as usual. This shows what is left
+ *         of the first one when the second one is running.
+ *         "hangs", "crashes"  what it says
+ *         "waits"             asks for more memory than there is
+ *         "lends", "copies"   gets an order that the logic would never give: to
+ *                             lend to another viewer, or to copy twice
+ *         checks="no" carries out such an order all the same. It is the twin.
  *
  * Rights: LOG, Timer, ROM "token", and ROM "panel" if it is to fail.
  */
@@ -28,6 +36,7 @@
 #include <base/heap.h>
 #include <base/log.h>
 #include <base/registry.h>
+#include <base/sleep.h>
 #include <root/component.h>
 #include <timer_session/connection.h>
 #include <util/reconstructible.h>
@@ -52,23 +61,62 @@ namespace Lender {
 /* the memory that is lent. Does not exist until the logic asks for it */
 struct Lender::Copy : Noncopyable
 {
-	static constexpr size_t SIZE = 4096;
+	static constexpr size_t SIZE     = 4096,
+	                        TOO_MUCH = 1024*1024*1024;
+
+	/* what must be left for everything else when the copy is made */
+	static constexpr size_t SPARE_RAM = 64*1024, SPARE_CAPS = 8;
+
+	using Failure = String<8>;
 
 	Env                          &_env;
 	Attached_rom_dataspace const &_token;
+	Failure                       _failure;   /* of the next copy */
 
 	Constructible<Attached_ram_dataspace> _ram { };
 
-	Copy(Env &env, Attached_rom_dataspace const &token)
-	: _env(env), _token(token) { }
+	Copy(Env &env, Attached_rom_dataspace const &token, Failure const &failure)
+	: _env(env), _token(token), _failure(failure) { }
 
 	bool exists() const { return _ram.constructed(); }
 
-	void make()
+	bool _room_for(size_t size) const
 	{
-		_ram.construct(_env.ram(), _env.rm(), SIZE);
+		Pd_session::Stats const stats = _env.pd().stats();
+
+		return stats.ram .avail().value >= size + SPARE_RAM
+		    && stats.caps.avail().value >= SPARE_CAPS;
+	}
+
+	/*
+	 * Return false if there is no copy. Then nothing is left of it either.
+	 *
+	 * That there is room must be checked first. When the memory is used up, Genode
+	 * does not say no. It asks the parent for more and waits until it comes. Nobody
+	 * would then get an answer from this program.
+	 */
+	bool make()
+	{
+		Failure const failure = _failure;
+		_failure = "no";
+
+		size_t const size = (failure == "room") ? TOO_MUCH : SIZE;
+
+		if (!_room_for(size))
+			return false;
+
+		try {
+			_ram.construct(_env.ram(), _env.rm(), size);
+			if (failure == "error")
+				throw Out_of_ram();
+		}
+		catch (...) {
+			_ram.destruct();
+			return false;
+		}
 		copy_cstring(_ram->local_addr<char>(), _token.local_addr<char const>(),
 		             min(size_t(SIZE), _token.size()));
+		return true;
 	}
 
 	Dataspace_capability cap() const
@@ -102,16 +150,24 @@ struct Lender::Viewer : Noncopyable
 };
 
 
-/* does what the Rust logic decides, and nothing else */
+/*
+ * Does what the Rust logic decides, and nothing else.
+ *
+ * It checks that an order to copy or to lend fits what it has done so far. Such a
+ * check can only say no, and it never gives anyone a right. If an order does not fit,
+ * something is wrong with the logic or with this program, and then it stops.
+ */
 struct Lender::Shell : Noncopyable
 {
 	Copy              &_copy;
 	Timer::Connection &_timer;
 	bool        const  _obey_logic;
 	bool        const  _to_anyone;
+	bool        const  _checks;
 
 	Logic::Loan _loan        { };
 	unsigned    _last_viewer = 0;
+	Logic::Id   _copied      { };   /* who the copy was made for             */
 	Logic::Id   _lent        { };   /* who can get the copy, zeros if nobody */
 	Logic::Id   _shown       { };   /* what the user sees and can click on   */
 	Logic::Id   _notified    { };   /* what the clock is running for         */
@@ -123,9 +179,11 @@ struct Lender::Shell : Noncopyable
 	Timer::One_shot_timeout<Shell> _time_up {
 		_timer, *this, &Shell::_handle_time_up };
 
-	Shell(Copy &copy, Timer::Connection &timer, bool obey_logic, bool to_anyone)
+	Shell(Copy &copy, Timer::Connection &timer, bool obey_logic, bool to_anyone,
+	      bool checks)
 	:
-		_copy(copy), _timer(timer), _obey_logic(obey_logic), _to_anyone(to_anyone)
+		_copy(copy), _timer(timer), _obey_logic(obey_logic), _to_anyone(to_anyone),
+		_checks(checks)
 	{ }
 
 	/* never the same twice. 0 when there are no more, which the logic refuses */
@@ -146,6 +204,25 @@ struct Lender::Shell : Noncopyable
 	{
 		bool const allowed = _lent.viewer && (_lent.viewer == viewer || _to_anyone);
 		return allowed ? _copy.cap() : Dataspace_capability();
+	}
+
+	/*
+	 * Take back the file and never answer again, so that init starts this program
+	 * once more, and the viewer with it. It must not exit instead. That was tried:
+	 * init then starts this program again, but not the viewer.
+	 */
+	[[noreturn]] void _stop(auto &&... why)
+	{
+		_lent = { };
+		_copy.free();
+		error("stopped: ", why...);
+		sleep_forever();
+	}
+
+	bool _copied_for(Logic::Id const id) const
+	{
+		return _copy.exists() && _copied.viewer  == id.viewer
+		                      && _copied.request == id.request;
 	}
 
 	void _carry_out(Logic::Action action, Logic::Id const id)
@@ -172,24 +249,45 @@ struct Lender::Shell : Noncopyable
 			break;
 
 		case Action::COPY:
-			_copy.make();
+			if (_checks && _copy.exists())
+				_stop("told to copy while there is a copy");
+
+			if (!_copy.make()) {
+				log("no copy for viewer ", id.viewer);
+				event(Event::COPY_FAILED, id);
+				break;
+			}
+			_copied = id;
 			log("copied for viewer ", id.viewer);
 			event(Event::COPIED, id);
 			break;
 
 		case Action::LEND:
+			if (_checks && !_copied_for(id))
+				_stop("told to lend what was not copied for viewer ", id.viewer);
+
 			_lent = _shown = id;
 			log("lent to viewer ", id.viewer);
 			break;
 
-		case Action::NOTIFY:
+		case Action::NOTIFY: {
+			bool sent = false;
 			viewers.for_each([&] (Viewer const &viewer) {
-				if (viewer.number == id.viewer && viewer.sigh.valid())
-					Signal_transmitter(viewer.sigh).submit(); });
+				if (viewer.number == id.viewer && viewer.sigh.valid()) {
+					Signal_transmitter(viewer.sigh).submit();
+					sent = true;
+				} });
 			_notified = id;
+			/*
+			 * This replaces a time that was set before. An old one that rings anyway
+			 * is about an old request, which the logic ignores. Do not discard it
+			 * when the copy is freed: that may be done by the clock itself, which
+			 * then waits for itself for ever.
+			 */
 			_time_up.schedule(Microseconds { Logic::logic_time_to_let_go_ms()*1000ull });
-			log("notice sent");
+			log(sent ? "notice sent" : "nobody to notify");
 			break;
+		}
 
 		case Action::FREE:
 			if (!_obey_logic) {
@@ -254,7 +352,7 @@ struct Lender::Root : Root_component<Session_component>
 };
 
 
-/* makes the first lender stop working while the file is lent */
+/* makes something go wrong with the first lender while the file is lent */
 struct Lender::Failure : Noncopyable
 {
 	using Way = String<16>;
@@ -262,6 +360,7 @@ struct Lender::Failure : Noncopyable
 	static constexpr uint64_t WHEN = 2'000'000;  /* microseconds */
 
 	Env      &_env;
+	Shell    &_shell;
 	Way const _way;
 
 	/* belongs to a server that will still be there when we are not */
@@ -285,14 +384,25 @@ struct Lender::Failure : Noncopyable
 			static int * volatile nowhere = (int *)0x10;
 			*nowhere = 1;
 		}
+		if (_way == "waits")
+			Attached_ram_dataspace too_much { _env.ram(), _env.rm(), Copy::TOO_MUCH };
+
+		Logic::Id const other { _shell._lent.viewer + 1, _shell._lent.request };
+
+		if (_way == "lends")
+			return _shell._carry_out(Logic::Action::LEND, other);
+
+		if (_way == "copies")
+			return _shell._carry_out(Logic::Action::COPY, other);
+
 		for (;;) asm volatile ("pause");
 	}
 
 	Timer::One_shot_timeout<Failure> _failure;
 
-	Failure(Env &env, Timer::Connection &timer, Way const &way)
+	Failure(Env &env, Timer::Connection &timer, Shell &shell, Way const &way)
 	:
-		_env(env), _way(way),
+		_env(env), _shell(shell), _way(way),
 		_failure(timer, *this, &Failure::_handle_failure)
 	{
 		_panel.sigh(_call_handler);
@@ -315,10 +425,12 @@ struct Lender::Main
 
 	Timer::Connection _timer { _env };
 
-	Copy        _copy  { _env, _token };
+	Copy        _copy  { _env, _token, _config.node().attribute_value(
+	                     "copy_fails", Copy::Failure("no")) };
 	Shell       _shell { _copy, _timer,
 	                     _config.node().attribute_value("revoke", true),
-	                     _config.node().attribute_value("to_anyone", false) };
+	                     _config.node().attribute_value("to_anyone", false),
+	                     _config.node().attribute_value("checks", true) };
 	Sliced_heap _heap  { _env.ram(), _env.rm() };
 	Root        _root  { _env, _heap, _shell };
 
@@ -334,7 +446,7 @@ struct Lender::Main
 	Main(Env &env) : _env(env)
 	{
 		if (_config.node().has_attribute("fails"))
-			_failure.construct(_env, _timer,
+			_failure.construct(_env, _timer, _shell,
 			                   _config.node().attribute_value("fails", Failure::Way()));
 
 		_take_back.schedule(Microseconds { TAKE_BACK });

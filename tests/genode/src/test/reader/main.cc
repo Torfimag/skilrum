@@ -9,6 +9,9 @@
  *         pause="no" reads without a pause from the moment it is told to let go.
  *                    On a processor core of its own it is then surely reading
  *                    when the memory is freed.
+ *         listens="no" never asks to be told, so nobody can tell it to let go.
+ *
+ * If it is not granted a file it lives on without one.
  *
  * Each read gives two lines, one before and one after. Without the first line
  * a read made before the memory was freed could be mistaken for a later one,
@@ -98,8 +101,15 @@ struct Reader::Main
 
 	Main(Env &env) : _env(env)
 	{
-		_loan.construct(_env.rm(), _rom.dataspace());
-		_rom.sigh(_notice_handler);
+		Dataspace_capability const file = _rom.dataspace();
+		if (file.valid())
+			_loan.construct(_env.rm(), file);
+		else
+			log("not granted");
+
+		if (_config.node().attribute_value("listens", true))
+			_rom.sigh(_notice_handler);
+
 		log("ready");
 	}
 };

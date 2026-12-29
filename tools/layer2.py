@@ -126,6 +126,7 @@ def judge_loan(lines, values):
     """Judge one loan. The lender, which is trusted, says when the memory is gone."""
     lender, reader, outsider = "init -> lender", "init -> reader", "init -> outsider"
     revoked = values["LOAN_REVOKE"] == "yes"
+    listens = values["READER_LISTENS"] == "yes"
     to_anyone = values["LOAN_TO_ANYONE"] == "yes"
     obeys = values["READER_OBEY"] == "yes"
     mark = "memory freed" if revoked else "memory kept"
@@ -138,9 +139,12 @@ def judge_loan(lines, values):
         + [(lender, "viewer 2 refused")]
         + [(outsider, "got " + (values["TOKEN"] if to_anyone else "nothing"))]
         + [(outsider, "left")]
-        + [(lender, "notice sent"), (lender, mark), (lender, "test over")]
-        + [(reader, "let go" if obeys else "notice ignored")],
+        + [(lender, "notice sent" if listens else "nobody to notify")]
+        + [(lender, mark), (lender, "test over")]
+        + [(reader, "let go" if obeys else "notice ignored")] * listens,
     )
+    if not listens and said(lines, lender, "notice sent"):
+        problems.append("the lender says that it told a viewer that does not listen")
     cores = len({line.text for line in lines if line[0] == "" and CORE.match(line.text)})
     if str(cores) != values["CORES"]:
         problems.append("ran on {} processor cores".format(cores))
@@ -198,6 +202,44 @@ def judge_loan(lines, values):
     return problems
 
 
+def judge_no_copy(lines, values):
+    """Judge a copy that cannot be made for the first viewer.
+
+    That viewer gets a no and nothing else. The lender must not get stuck, so the
+    next viewer that asks gets the file.
+    """
+    lender, reader, outsider = "init -> lender", "init -> reader", "init -> outsider"
+    problems = not_started(
+        lines,
+        [(lender, "ready"), (reader, "ready"), (outsider, "ready")]
+        + [(lender, "viewer 1 asked, request 1"), (lender, "no copy for viewer 1")]
+        + [(lender, "viewer 1 refused"), (reader, "not granted")]
+        + [(lender, "viewer 2 asked, request 2"), (lender, "copied for viewer 2")]
+        + [(lender, "lent to viewer 2"), (outsider, "got " + values["TOKEN"])]
+        + [(outsider, "left"), (lender, "memory freed")]
+        + [(lender, "user sees: removed"), (lender, "test over")],
+    )
+    for wrong in ("copied for viewer 1", "lent to viewer 1"):
+        if said(lines, lender, wrong):
+            problems.append("there was no copy, but the lender says: " + wrong)
+    if any(line.sender == reader and line.text.startswith("got ") for line in lines):
+        problems.append("the reader got something, although there was no copy")
+    if sum(line.sender == reader and line.text.startswith("alive ") for line in lines) < 3:
+        problems.append("the reader did not live on without the file")
+    if any("requests resources" in line.text for line in lines if line.sender == "init"):
+        problems.append("a program asked for more memory instead of saying no")
+    if faults(lines):
+        problems.append("illegal memory access: " + lines[faults(lines)[0]].text)
+    return problems
+
+
+# Orders that the logic never gives. The lender must see that they are wrong.
+WRONG_ORDERS = {
+    "lends": "stopped: told to lend what was not copied for viewer 2",
+    "copies": "stopped: told to copy while there is a copy",
+}
+
+
 def judge_restart(lines, values):
     """Judge a lender that stops working while a file is lent.
 
@@ -206,17 +248,19 @@ def judge_restart(lines, values):
     """
     lender, reader = "init -> inner -> lender", "init -> inner -> reader"
     panel = "init -> inner -> panel"
-    restarted = values["HEARTBEAT"] == "yes"
+    fails = values["FAILS"]
+    checked = values["CHECKS"] == "yes"
+    restarted = values["HEARTBEAT"] == "yes" and checked
 
     problems = not_started(
         lines,
         [(panel, "ready"), (panel, "session 1 opened"), (panel, "test over")]
-        + [(lender, "is the first"), (lender, values["FAILS"])],
+        + [(lender, "is the first"), (lender, fails)],
     )
     if problems:
         return problems
 
-    stop = said(lines, lender, values["FAILS"])[0]
+    stop = said(lines, lender, fails)[0]
     ready = {name: said(lines, name, "ready") for name in (lender, reader)}
 
     # Where the reader saw the file, and where it said anything at all.
@@ -237,6 +281,8 @@ def judge_restart(lines, values):
             problems.append("the twin failed: the lender was started again")
         if sum(i > stop for i in read) < 15:  # more than a second
             problems.append("the twin failed: the reader did not go on reading")
+        if not checked and not said(lines, lender, "lent to viewer 2"):
+            problems.append("the twin failed: the wrong order was not carried out")
         return problems
 
     problems += not_started(
@@ -252,6 +298,38 @@ def judge_restart(lines, values):
         return problems
     again, reader_again = ready[lender][1], ready[reader][1]
     opened = said(lines, panel, "session 2 opened")[0]
+    if said(lines, panel, "session 1 closed")[0] > opened:
+        problems.append("the first session was still open when the second one came")
+
+    # A program that is out of memory gets no answer. Genode asks its parent for more
+    # and waits, so it looks like one that hangs.
+    asked = [
+        i
+        for i, line in enumerate(lines)
+        if line.sender == "init -> inner"
+        and line.text.startswith('child "lender" requests resources: ram_quota=')
+    ]
+    if fails == "waits" and not any(stop < i < again for i in asked):
+        problems.append("the lender did not wait for memory, so nothing is tested")
+    if fails != "waits" and asked:
+        problems.append("the lender ran out of memory")
+
+    # A wrong order must not be carried out, and the file must be gone at once, before
+    # anyone notices that the lender has stopped.
+    if fails in WRONG_ORDERS:
+        stopped = [
+            i
+            for i, line in enumerate(lines)
+            if line[:2] == (lender, "Error: " + WRONG_ORDERS[fails])
+        ]
+        if len(stopped) != 1 or not stop < stopped[0] < again:
+            problems.append("the lender did not see that the order was wrong")
+            return problems
+        if any(said(lines, lender, text + " viewer 2") for text in ("lent to", "copied for")):
+            problems.append("the wrong order was carried out")
+        # One read may have begun before the memory was gone.
+        if sum(stopped[0] < i < reader_again for i in read) > 1:
+            problems.append("the reader went on after the lender had stopped")
 
     late = sum(stop < i < reader_again for i in read)
     if late > 10:  # a second
@@ -383,14 +461,22 @@ def boot(image, finished, cores, limit=BOOT_LIMIT):
     return log, problems
 
 
-def loan(revoke="yes", obey="no", to_anyone="no", pause="yes", cores="1"):
+def loan(
+    revoke="yes",
+    obey="no",
+    to_anyone="no",
+    pause="yes",
+    cores="1",
+    listens="yes",
+    copy_fails="no",
+):
     values = {"LOAN_REVOKE": revoke, "READER_OBEY": obey, "LOAN_TO_ANYONE": to_anyone}
-    values.update({"READER_PAUSE": pause, "CORES": cores})
-    return {**values, "TOKEN": secrets.token_hex(16)}
+    values.update({"READER_PAUSE": pause, "CORES": cores, "READER_LISTENS": listens})
+    return {**values, "COPY_FAILS": copy_fails, "TOKEN": secrets.token_hex(16)}
 
 
-def restart(fails, heartbeat="yes"):
-    values = {"FAILS": fails, "HEARTBEAT": heartbeat}
+def restart(fails, heartbeat="yes", checks="yes"):
+    values = {"FAILS": fails, "HEARTBEAT": heartbeat, "CHECKS": checks}
     return {**values, "TOKEN": secrets.token_hex(16)}
 
 
@@ -426,6 +512,14 @@ def scenarios():
                 ("twin: loan given to anyone", loan(to_anyone="yes")),
                 ("loan taken back, two cores", loan(pause="no", cores="2")),
                 ("twin: two cores, not taken back", loan("no", pause="no", cores="2")),
+                ("loan taken back, reader does not listen", loan(listens="no")),
+            )
+        ),
+        *(
+            (name, "loan", values, loan_done, judge_no_copy)
+            for name, values in (
+                ("no room for the copy", loan(copy_fails="room")),
+                ("the copy fails", loan(copy_fails="error")),
             )
         ),
         *(
@@ -434,6 +528,10 @@ def scenarios():
                 ("lender hangs and is started again", restart("hangs")),
                 ("lender crashes and is started again", restart("crashes")),
                 ("twin: lender hangs, nobody notices", restart("hangs", "no")),
+                ("lender waits for memory and is started again", restart("waits")),
+                ("lender told to lend to another viewer", restart("lends")),
+                ("twin: lends to another viewer", restart("lends", checks="no")),
+                ("lender told to copy twice", restart("copies")),
             )
         ),
     ]

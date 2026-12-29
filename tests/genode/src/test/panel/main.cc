@@ -4,12 +4,20 @@
  * It plays a file picker that was built the wrong way round: a server that the
  * lender connects to. Genode's init starts a client again together with its
  * server, but not the other way. So this program still remembers the first lender
- * when the second one comes.
+ * when the second one comes. To remember a session that is closed is wrong, and that
+ * is the point.
  *
- * It offers a ROM session and signals to it four times a second:
- * - to the first session, as long as there is only one, and for two seconds after
- *   the second one was opened. Nobody must hear that.
+ * It offers a ROM session and signals to one session at a time, four times a second:
+ * - to the first one from the start. The first lender must hear it while it works.
+ * - still to the first one, also when it is closed, until two seconds after the second
+ *   one was opened. When the second lender runs, nobody must hear it.
  * - then to the second one, which must hear it.
+ * It says "test over" eight seconds after its own start.
+ *
+ * It expects two sessions, one after the other, but does not check that. This is done
+ * by judge_restart in tools/layer2.py. Every session takes memory from this program
+ * that the client does not pay for. That does no harm here, because only the lender
+ * has a route to it. A real service must have a limit.
  *
  * The ROM says "first" in the first session and "later" in all others. That is how
  * the lender knows which one it is, since it remembers nothing itself.
@@ -37,7 +45,7 @@ namespace Panel {
 }
 
 
-/* what is remembered, also when a session is closed */
+/* what is remembered, also when a session is closed. More than MAX are not */
 struct Panel::Sessions
 {
 	static constexpr unsigned MAX = 2;
@@ -118,10 +126,16 @@ struct Panel::Main
 
 		unsigned const number = _with_two > CALL_THE_DEAD ? 1 : 0;
 
-		if (_sessions.opened > number) {
-			log("calls session ", number + 1);
-			Signal_transmitter(_sessions.sigh[number]).submit();
+		if (_sessions.opened <= number)
+			return;
+
+		/* the kernel ignores a signal to nobody, so the log must tell */
+		if (!_sessions.sigh[number].valid()) {
+			log("session ", number + 1, " does not listen");
+			return;
 		}
+		log("calls session ", number + 1);
+		Signal_transmitter(_sessions.sigh[number]).submit();
 	}
 
 	Timer::Periodic_timeout<Main> _period {
