@@ -1,0 +1,23 @@
+[package]
+name = "boundary"
+description = "Where the C++ shell calls the Rust logic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+doctest = false
+
+[dependencies]
+logic = { path = "../logic", version = "0.0.0" }
+
+# The rest of the workspace forbids `unsafe`. This crate cannot do without it, so
+# it must instead explain every use.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
