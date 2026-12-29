@@ -1,17 +1,17 @@
 # A file is lent out and taken back, while another program tries to get it too.
-# LOAN_REVOKE, LOAN_TO_ANYONE, COPY_FAILS, READER_OBEY, READER_PAUSE and
-# READER_LISTENS select the case. With more than one of CORES the reader gets the
-# last one for itself.
+# LOAN_REVOKE, LOAN_TO_ANYONE, LOAN_SEAL, COPY_FAILS, READER_OBEY, READER_PAUSE,
+# READER_LISTENS and READER_WRITES select the case. With more than one of CORES the
+# reader gets the last one for itself.
 
 source [file dirname [info script]]/common.inc
 
 set lender [start lender test-lender "
     + service ROM | label: token | + parent
-    + service Timer | + child timer" "| revoke: [given LOAN_REVOKE] | to_anyone: [given LOAN_TO_ANYONE] | copy_fails: [given COPY_FAILS]" ROM]
+    + service Timer | + child timer" "| revoke: [given LOAN_REVOKE] | to_anyone: [given LOAN_TO_ANYONE] | copy_fails: [given COPY_FAILS] | seal: [given LOAN_SEAL]" ROM]
 
 set reader [start reader test-reader "
     + service ROM | label: loan | + child lender
-    + service Timer | + child timer" "| obey: [given READER_OBEY] | pause: [given READER_PAUSE] | listens: [given READER_LISTENS]" \
+    + service Timer | + child timer" "| obey: [given READER_OBEY] | pause: [given READER_PAUSE] | listens: [given READER_LISTENS] | writes: [given READER_WRITES]" \
     "" [expr {[given CORES] - 1}]]
 
 set outsider [start outsider test-outsider "

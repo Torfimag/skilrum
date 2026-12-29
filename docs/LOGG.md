@@ -4,8 +4,8 @@
 
 *Högst tre i Nästa och högst en i Pågår.*
 
-- **Pågår:** testprogrammen `lender` och `panel` efter din granskning. Byggt, väntar på godkännande
-- **Nästa:** P2.1, rättighetskartan · F3, kontrollera datorn när den kommer. P0.1 med Goa och P0.2 väntar på den
+- **Pågår:** P2.1, rättighetskartan. Skriven, väntar på godkännande och tre svar (BR195–BR197)
+- **Nästa:** P2.2, visaren i ett fönster · F3, kontrollera datorn när den kommer. P0.1 med Goa och P0.2 väntar på den
 
 ## Pass
 
@@ -13,6 +13,7 @@
 
 | Datum | Klart | Nästa |
 |---|---|---|
+| 2026-12-30 | P2.1: rättighetskartan, `docs/rattighetskarta.md`. Formen är provad i QEMU med Genodes textprogram som visare, och Genodes rapport under drift stämmer med kartan. Utlånaren förseglar kopian (`seal`), så att visaren inte kan ändra den. Det kräver ingen ny rättighet, till skillnad från det tidigare förslaget med `RM`. Fyra nya scenarier, två av dem tvillingar, med en och två processorkärnor. Rättat i bedömningen: en otillåten skrivning (`WRITE violation`) kändes inte igen | Läsa kartan och svara på tre frågor, sedan P2.2 |
 | 2026-12-29 | Efter dina två granskningar av `lender`, `panel` och `reader`: utlånaren kontrollerar att minnet räcker, säger till logiken när kopian misslyckas, har ett tak för antalet visare, och tar tillbaka filen och stannar vid en order som inte stämmer. Elva nya scenarier i `./test 2`, två av dem tvillingar. Nytt testprogram, `visitor`, som lånar fyra gånger i rad och behåller det den fått. Rättat i bedömningen: en läsning med mellanslag eller specialtecken missades. Alla inlagda fel röda. Provat: en utlånare som avslutar sig själv startas om, men inte läsaren. Därför slutar den svara i stället | Läsa och slå ihop, sedan P2.1 |
 | 2026-12-29 | D7 beslutat (BR113): visaren visar vanlig text, med Genodes dialogbibliotek | P2.1 |
 | 2026-12-29 | P1.3: D6 beslutat, C++-skal med Rust-logik för de betrodda komponenterna. Beslutspost 0002. P1 är klar | Beslut D7, sedan P2.1 |

@@ -10,6 +10,9 @@
  *                    On a processor core of its own it is then surely reading
  *                    when the memory is freed.
  *         listens="no" never asks to be told, so nobody can tell it to let go.
+ *         writes="first" tries to change the file before it has read it, and
+ *         writes="later" after five reads. The file is lent for reading, so the
+ *         kernel must stop this program there.
  *
  * If it is not granted a file it lives on without one.
  *
@@ -40,12 +43,18 @@ struct Reader::Main
 {
 	static constexpr uint64_t PERIOD = 100'000;  /* microseconds */
 
+	static constexpr unsigned LATER = 5;  /* reads */
+
+	using Writes = String<8>;
+
 	Env &_env;
 
 	Attached_rom_dataspace _config { _env, "config" };
 
 	bool const _obey  = _config.node().attribute_value("obey", false);
 	bool const _pause = _config.node().attribute_value("pause", true);
+
+	Writes const _writes = _config.node().attribute_value("writes", Writes("no"));
 
 	Rom_connection _rom { _env, "loan" };
 
@@ -75,6 +84,19 @@ struct Reader::Main
 		log("got ", _count, " ", Cstring(text, sizeof(text) - 1));
 	}
 
+	void _write()
+	{
+		log("writes");
+		*_loan->local_addr<char volatile>() = 'X';
+		log("wrote");
+	}
+
+	bool _time_to_write() const
+	{
+		return (_writes == "first" && _count == 0)
+		    || (_writes == "later" && _count == LATER);
+	}
+
 	void _handle_notice()
 	{
 		if (_obey) {
@@ -93,6 +115,8 @@ struct Reader::Main
 	void _handle_period(Duration)
 	{
 		if (_loan.constructed()) {
+			if (_time_to_write())
+				_write();
 			_read(1);
 			return;
 		}

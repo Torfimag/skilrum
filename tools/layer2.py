@@ -29,6 +29,10 @@ SENDER = re.compile(rb"\[(init(?: -> [A-Za-z0-9_]+)*)\] (.*)", re.DOTALL)
 CORE = re.compile(r"Cpu apic_id=0x[0-9a-f]+ ")
 COLOUR = re.compile(rb"\x1b\[[0-9;]*m")
 
+# The first is for memory that is not there, the second for memory that is there but
+# not for this use.
+FAULT = re.compile(r"(Error: )?(illegal \w+|\w+ violation) ")
+
 
 class Line(NamedTuple):
     sender: str  # "" for the kernel, and for anything that is not well-formed
@@ -62,7 +66,7 @@ def faults(lines):
     return [
         i
         for i, line in enumerate(lines)
-        if line.sender == "" and re.match(r"(Error: )?illegal \w+", line.text)
+        if line.sender == "" and FAULT.match(line.text)
     ]
 
 
@@ -140,6 +144,14 @@ def reads(lines, reader):
     return [(i, match.group(1), match.group(2)) for i, match in matches if match]
 
 
+def wrong_cores(lines, values):
+    """Return problems if the kernel did not use as many processor cores as asked."""
+    cores = len({line.text for line in lines if line[0] == "" and CORE.match(line.text)})
+    if str(cores) != values["CORES"]:
+        return ["ran on {} processor cores".format(cores)]
+    return []
+
+
 def judge_loan(lines, values):
     """Judge one loan. The lender, which is trusted, says when the memory is gone."""
     lender, reader, outsider = "init -> lender", "init -> reader", "init -> outsider"
@@ -163,9 +175,7 @@ def judge_loan(lines, values):
     )
     if not listens and said(lines, lender, "notice sent"):
         problems.append("the lender says that it told a viewer that does not listen")
-    cores = len({line.text for line in lines if line[0] == "" and CORE.match(line.text)})
-    if str(cores) != values["CORES"]:
-        problems.append("ran on {} processor cores".format(cores))
+    problems += wrong_cores(lines, values)
     if problems:
         return problems
     end = said(lines, lender, mark)[0]
@@ -212,6 +222,54 @@ def judge_loan(lines, values):
         problems.append("illegal memory access: " + lines[crashes[0]].text)
     if obeys and len(alive) < 3:
         problems.append("the obedient reader did not live on")
+    return problems
+
+
+# How many times the reader reads before it tries to change the file.
+READS_BEFORE_WRITING = {"first": 0, "later": 5}
+
+
+def judge_write(lines, values):
+    """Judge a viewer that tries to change the file it was lent.
+
+    The kernel must stop it there, long before the file is taken back. That is then
+    done as usual. The twin gets the same memory without the seal, and must succeed.
+    """
+    lender, reader = "init -> lender", "init -> reader"
+    sealed = values["LOAN_SEAL"] == "yes"
+    problems = not_started(
+        lines,
+        [(lender, "ready"), (reader, "ready"), (lender, "lent to viewer 1")]
+        + [(reader, "writes"), (lender, "notice sent"), (lender, "freeing")]
+        + [(lender, "memory freed"), (lender, "user sees: removed")]
+        + [(lender, "test over")]
+        + [(reader, "wrote"), (reader, "let go")] * (not sealed),
+    )
+    problems += wrong_cores(lines, values)
+    if problems:
+        return problems
+    tried = said(lines, reader, "writes")[0]
+    before = [text for i, _, text in reads(lines, reader) if i < tried]
+    after = [text for i, _, text in reads(lines, reader) if i > tried]
+    stops = faults(lines)
+
+    if before != [file_text(values)] * READS_BEFORE_WRITING[values["READER_WRITES"]]:
+        problems.append("the reader had not read what it should before it wrote")
+    if not sealed:
+        if stops:
+            problems.append("illegal memory access: " + lines[stops[0]].text)
+        if len(after) < 3 or set(after) != {"X" + file_text(values)[1:]}:
+            problems.append("the twin failed: the reader did not change its copy")
+        return problems
+
+    if said(lines, reader, "wrote") or after:
+        problems.append("the reader could change the file, or went on after it tried")
+    if (
+        len(stops) != 1
+        or not tried < stops[0] < said(lines, lender, "freeing")[0]
+        or "WRITE violation" not in lines[stops[0]].text
+    ):
+        problems.append("the kernel did not report exactly one write that is not allowed")
     return problems
 
 
@@ -568,10 +626,13 @@ def loan(
     cores="1",
     listens="yes",
     copy_fails="no",
+    writes="no",
+    seal="yes",
 ):
     values = {"LOAN_REVOKE": revoke, "READER_OBEY": obey, "LOAN_TO_ANYONE": to_anyone}
     values.update({"READER_PAUSE": pause, "CORES": cores, "READER_LISTENS": listens})
-    return {**values, "COPY_FAILS": copy_fails, "TOKEN": secrets.token_hex(16)}
+    values.update({"COPY_FAILS": copy_fails, "READER_WRITES": writes, "LOAN_SEAL": seal})
+    return {**values, "TOKEN": secrets.token_hex(16)}
 
 
 MANY = "4294967295"
@@ -622,6 +683,18 @@ def scenarios():
                 ("loan taken back, two cores", loan(pause="no", cores="2")),
                 ("twin: two cores, not taken back", loan("no", pause="no", cores="2")),
                 ("loan taken back, reader does not listen", loan(listens="no")),
+            )
+        ),
+        *(
+            (name, "loan", loan(obey="yes", **values), loan_done, judge_write)
+            for name, values in (
+                ("viewer tries to change the file", dict(writes="later")),
+                ("twin: file not sealed", dict(writes="later", seal="no")),
+                ("viewer writes first, two cores", dict(writes="first", cores="2")),
+                (
+                    "twin: writes first, not sealed, two cores",
+                    dict(writes="first", cores="2", seal="no"),
+                ),
             )
         ),
         *(
