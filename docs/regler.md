@@ -1,6 +1,6 @@
 # Regler
 
-*Version 2.2 · Senast ändrad 2026-12-29 · Godkänd av projektägaren. En regel ändras bara med projektägarens godkännande. Kan en regel inte uppfyllas skrivs det här, den tas inte bort i tysthet.*
+*Version 2.3 · Senast ändrad 2026-12-29 · Godkänd av projektägaren. En regel ändras bara med projektägarens godkännande. Kan en regel inte uppfyllas skrivs det här, den tas inte bort i tysthet.*
 
 *Varje test har regelns nummer i sitt namn, t.ex. `r10_…`. Kolumnen "Från" anger milstolpen då testet senast ska finnas. `./test 1` läser tabellerna nedan, så behåll deras form.*
 
@@ -31,7 +31,7 @@ Antal regler: 19
 |---|---|---|---|
 | R4 | Bara användarens bekräftelse i filväljaren ger en rätt, till exakt en fil. Visarens begäran innehåller inga uppgifter alls | Begäran med namn, mapp, filter, text eller konstig etikett ändrar ingenting | P3 |
 | R5 | Visaren får bara veta "beviljad", "inte beviljad" eller "återtagen", samt innehåll och storlek. Aldrig namn, sökväg, tid eller skäl. Skälet till ett nej visas bara för användaren, i filväljaren | Jämför svaren byte för byte vid avbrott, tidsgräns, saknad fil, för stor fil och fel. "Återtagen" ser alltid likadant ut | P3 |
-| R6 | Filen kopieras när användaren bekräftat, och rätten gäller den färdiga kopian, högst 1 MB. Länkar följs aldrig | Ändra och byt ut filen efteråt. Försök välja en länk och en fil på över 1 MB | P3 |
+| R6 | Filen kopieras när användaren bekräftat, och rätten gäller den färdiga kopian, högst 1 MB. Länkar följs aldrig. Bara förmedlaren når mappen, och bara för läsning | Ändra och byt ut filen efteråt. Försök välja en länk och en fil på över 1 MB. Varje annan komponent försöker nå mappen, och förmedlaren försöker skriva i den | P3 |
 | R7 | Ett filnamn är bara data. Det skrivs aldrig in i en konfiguration, en etikett eller ett kommando | Fuzzning med radbrytning, `\|`, `..` och konfigurationstext | P3 |
 | R8 | Filnamn visas utan att vilseleda. Styrtecken, osynliga tecken, tecken som vänder skrivriktningen och tecken som typsnittet saknar syns som koder. Avkortade namn märks tydligt, och ett avkortat namn går aldrig att välja | Fast lista med kända trick och med tecken utan bild i typsnittet, automatiskt. Försök välja ett avkortat namn | P3 |
 | R9 | Filväljaren ligger alltid överst medan den är öppen. Visaren kan inte täcka den, ta fokus eller läsa av den. Varje fönster visar vem det tillhör | Visaren försöker täcka och ta fokus just när användaren klickar. En människa bedömer en härmad filväljare | P3 |
@@ -62,6 +62,6 @@ Antal regler: 19
 - Dolda kanaler, som svarstider och processoranvändning, omfattas inte.
 - Användaren kan övertalas att välja fel fil.
 - Bokstäver som liknar varandra i olika alfabet går inte att avslöja säkert i ett filnamn.
-- Byts filen just mellan klick och kopia kan fel innehåll följa med. I den här versionen kan inget annat program skriva i mappen.
+- Byts filen efter att listan visats men innan kopian är klar kan fel innehåll följa med. Skyddet är att ingen annan kan skriva i mappen (R6). Att hålla filen öppen skyddar inte, eftersom Genodes filserver följer namnet och inte filen (provat 2026-12-29).
 - Visaren kan skapa falska rader i loggen genom etiketten den väljer. Antalet nekade försök kan därför bli för högt, men inte för lågt.
 - R19 bygger på en inställning i Genodes fönsterhanterare som inte är prövad än. Går den inte att använda blir R19 en känd begränsning.

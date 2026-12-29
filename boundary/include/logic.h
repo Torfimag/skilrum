@@ -20,7 +20,8 @@ namespace Logic {
 	 *
 	 * Both start from 1 again when the program does. So they must never leave
 	 * it, neither to a viewer nor to the picker. Tell answers apart by the
-	 * session they come through.
+	 * capability they come through, a new one for every request. The picker
+	 * must be a client of this program, so that both are started again.
 	 */
 	struct Id { unsigned viewer, request; };
 
@@ -42,7 +43,9 @@ namespace Logic {
 		OPEN_PICKER  = 1,  /* say CONFIRM or DECLINE, but only when closed   */
 		CLOSE_PICKER = 2,  /* then say DECLINE. A CONFIRM will also do       */
 		COPY         = 3,  /* copy what was chosen, say COPIED or COPY_FAILED.
-		                      Never make a copy without being told to        */
+		                      Never make a copy without being told to. It
+		                      must be the file the user saw: see 'Copy' in
+		                      logic/src/loan.rs                              */
 		LEND         = 4,  /* give the copy to this viewer and no other      */
 		REFUSE       = 5,  /* tell this viewer "not granted", without reason.
 		                      Request 0: it never got a number, and whatever

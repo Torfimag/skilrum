@@ -54,8 +54,13 @@ const _: () = assert!(TIME_TO_LET_GO_MS <= 1000);
 ///
 /// That holds as long as the file broker lives. If it is started again it counts
 /// from 1 again. Therefore the numbers must never leave it: not to a viewer, and
-/// not to the picker. The shell knows what an answer is about from the session it
-/// came through, which was opened for that request and dies with the broker.
+/// not to the picker. The shell knows what an answer is about from the capability
+/// it came through. It makes a new one for every request and takes it away when
+/// the answer has come. All of them die with the broker.
+///
+/// The picker must be a client of the broker, never the other way round. When a
+/// server is started again, Genode's init does the same with its clients, but a
+/// server lives on when its client is started again.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Id {
     pub viewer: u32,
@@ -97,6 +102,17 @@ pub enum Action {
     /// that was already on its way does just as well.
     ClosePicker(Id),
     /// Copy the file the user chose. Answer with `Copied` or `CopyFailed`.
+    ///
+    /// The logic does not know which file it is. The shell must see to it that it
+    /// is the one the user saw, although some time has passed since then:
+    /// - The list is the one that was made when the picker was opened. It is not
+    ///   read again, so a row always means the same name.
+    /// - Nobody else can write in the folder (rule R6). This is what protects. To
+    ///   hold the file open does not: Genode's file server remembers only the
+    ///   path, and goes on with whatever has that name now.
+    /// - If the size or the time of change is not the same as in the list, or has
+    ///   changed when the copy is made, the answer is `CopyFailed`. That finds an
+    ///   accident, but not somebody who can write, and so can set the time.
     Copy(Id),
     /// Give the copy to this viewer, and to no other.
     Lend(Id),
