@@ -15,7 +15,11 @@
  *         to_anyone="yes" disobeys in another way, and gives the memory to every
  *         viewer that has a session. It is the twin for the program "outsider".
  *
- * Rights: LOG, Timer, ROM "token".
+ *         fails="hangs" or "crashes" makes it do so after two seconds, but only
+ *         the first time it is started. Then it works as usual. This shows what
+ *         is left of the first one when the second one is running.
+ *
+ * Rights: LOG, Timer, ROM "token", and ROM "panel" if it is to fail.
  */
 
 #include <base/attached_ram_dataspace.h>
@@ -40,6 +44,7 @@ namespace Lender {
 	struct Shell;
 	struct Session_component;
 	struct Root;
+	struct Failure;
 	struct Main;
 }
 
@@ -249,6 +254,54 @@ struct Lender::Root : Root_component<Session_component>
 };
 
 
+/* makes the first lender stop working while the file is lent */
+struct Lender::Failure : Noncopyable
+{
+	using Way = String<16>;
+
+	static constexpr uint64_t WHEN = 2'000'000;  /* microseconds */
+
+	Env      &_env;
+	Way const _way;
+
+	/* belongs to a server that will still be there when we are not */
+	Attached_rom_dataspace _panel { _env, "panel" };
+
+	bool const _first = !strcmp(_panel.local_addr<char const>(), "first", 5);
+
+	void _handle_call() { log("called back"); }
+
+	Signal_handler<Failure> _call_handler {
+		_env.ep(), *this, &Failure::_handle_call };
+
+	void _handle_failure(Duration)
+	{
+		if (!_first)
+			return;
+
+		log(_way);
+
+		if (_way == "crashes") {
+			static int * volatile nowhere = (int *)0x10;
+			*nowhere = 1;
+		}
+		for (;;) asm volatile ("pause");
+	}
+
+	Timer::One_shot_timeout<Failure> _failure;
+
+	Failure(Env &env, Timer::Connection &timer, Way const &way)
+	:
+		_env(env), _way(way),
+		_failure(timer, *this, &Failure::_handle_failure)
+	{
+		_panel.sigh(_call_handler);
+		_failure.schedule(Microseconds { WHEN });
+		log(_first ? "is the first" : "is a later one");
+	}
+};
+
+
 struct Lender::Main
 {
 	/* times in microseconds, counted from the start of the lender */
@@ -276,8 +329,14 @@ struct Lender::Main
 		_take_back { _timer, *this, &Main::_handle_take_back },
 		_over      { _timer, *this, &Main::_handle_over      };
 
+	Constructible<Failure> _failure { };
+
 	Main(Env &env) : _env(env)
 	{
+		if (_config.node().has_attribute("fails"))
+			_failure.construct(_env, _timer,
+			                   _config.node().attribute_value("fails", Failure::Way()));
+
 		_take_back.schedule(Microseconds { TAKE_BACK });
 		_over     .schedule(Microseconds { OVER      });
 

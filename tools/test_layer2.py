@@ -219,6 +219,91 @@ class Loan(unittest.TestCase):
         self.assertTrue(layer2.judge_loan(lines, loan_values()))
 
 
+def restart_log(fails="hangs", again=True, **change):
+    """A good log. 'change' replaces the number of times something happens."""
+    n = {"called": 3, "reads": 20, "late": 3, "between": 0, "early": 0, "own": 28}
+    n.update(change)
+    inner = "[init -> inner -> %s] %s"
+
+    def say(name, *texts):
+        return [inner % (name, text) for text in texts]
+
+    def read(times):
+        return say("reader", *["got 1 " + TOKEN] * times)
+
+    calls = [*say("panel", "calls session 1"), *say("lender", "called back")]
+    rows = [KERNEL, *say("panel", "ready", "session 1 opened")]
+    rows += say("lender", "is the first", "ready") + say("reader", "ready")
+    rows += calls * n["called"] + read(n["reads"]) + say("lender", fails)
+    if fails == "crashes":
+        rows += ["Error: illegal WRITE at address 0x10"]
+    if not again:
+        return log(*rows, *read(n["late"]), *say("panel", "test over"))
+    rows += read(n["late"]) + say("panel", "session 1 closed", "session 2 opened")
+    rows += say("lender", "is a later one", "ready") + read(n["between"])
+    rows += n.get("fault", []) + say("reader", "ready")
+    rows += say("panel", *["calls session 1"] * n.get("dead", 8))
+    rows += say("lender", *["called back"] * n["early"])
+    rows += [*say("panel", "calls session 2"), *say("lender", "called back")]
+    rows += read(n["own"]) + say("lender", "notice sent") + say("reader", "let go")
+    rows += say("lender", "memory freed", "user sees: removed")
+    rows += n.get("end", []) + say("panel", "test over")
+    return log(*rows)
+
+
+class Restart(unittest.TestCase):
+    def judge(self, fails="hangs", heartbeat="yes", **change):
+        values = {**layer2.restart(fails, heartbeat), "TOKEN": TOKEN}
+        lines = restart_log(fails, heartbeat == "yes", **change)
+        return layer2.judge_restart(lines, values)
+
+    def test_good(self):
+        self.assertEqual(self.judge(), [])
+        self.assertEqual(self.judge("crashes"), [])
+        self.assertEqual(self.judge(heartbeat="no", late=40), [])
+
+    def test_wrong_way_to_fail_is_red(self):
+        values = {**layer2.restart("crashes"), "TOKEN": TOKEN}
+        self.assertTrue(layer2.judge_restart(restart_log("hangs"), values))
+
+    def test_never_started_again_is_red(self):
+        values = {**layer2.restart("hangs"), "TOKEN": TOKEN}
+        self.assertTrue(layer2.judge_restart(restart_log(again=False), values))
+
+    def test_reading_for_more_than_a_second_is_red(self):
+        self.assertTrue(self.judge(late=11))
+
+    def test_reading_when_the_second_lender_runs_is_red(self):
+        self.assertTrue(self.judge(between=1))
+
+    def test_call_from_the_first_session_that_is_heard_is_red(self):
+        self.assertTrue(self.judge(early=1))
+
+    def test_first_session_that_is_not_called_is_red(self):
+        self.assertTrue(self.judge(dead=0))
+        self.assertTrue(self.judge(called=0))
+
+    def test_clock_of_the_first_lender_that_is_heard_is_red(self):
+        self.assertTrue(self.judge(own=6))
+
+    def test_clock_that_had_already_rung_is_red(self):
+        self.assertTrue(self.judge(reads=28))
+
+    def test_reader_may_be_stopped_but_only_before_it_starts_again(self):
+        fault = ["Error: illegal READ at address 0x3000"]
+        self.assertEqual(self.judge(fault=fault), [])
+        self.assertTrue(self.judge(end=fault))
+
+    def test_twin_that_stops_reading_or_is_started_again_is_red(self):
+        self.assertTrue(self.judge(heartbeat="no", late=3))
+        values = {**layer2.restart("hangs", "no"), "TOKEN": TOKEN}
+        self.assertTrue(layer2.judge_restart(restart_log(late=40), values))
+
+    def test_other_content_is_red(self):
+        values = layer2.restart("hangs")
+        self.assertTrue(layer2.judge_restart(restart_log(), values))
+
+
 class Intruders(unittest.TestCase):
     def judge(self, change=None):
         return layer2.judge_intruders(intruder_log(change), FILES)

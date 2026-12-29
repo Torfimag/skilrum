@@ -198,6 +198,96 @@ def judge_loan(lines, values):
     return problems
 
 
+def judge_restart(lines, values):
+    """Judge a lender that stops working while a file is lent.
+
+    Its parent must start it again. Nothing from the first lender may then reach
+    the second one, and nobody may go on reading. The second one works as usual.
+    """
+    lender, reader = "init -> inner -> lender", "init -> inner -> reader"
+    panel = "init -> inner -> panel"
+    restarted = values["HEARTBEAT"] == "yes"
+
+    problems = not_started(
+        lines,
+        [(panel, "ready"), (panel, "session 1 opened"), (panel, "test over")]
+        + [(lender, "is the first"), (lender, values["FAILS"])],
+    )
+    if problems:
+        return problems
+
+    stop = said(lines, lender, values["FAILS"])[0]
+    ready = {name: said(lines, name, "ready") for name in (lender, reader)}
+
+    # Where the reader saw the file, and where it said anything at all.
+    read = []
+    for i, line in enumerate(lines):
+        match = re.fullmatch(r"got (\d+) (\w*)", line.text)
+        if line.sender == reader and match:
+            read.append(i)
+            if match.group(2) != values["TOKEN"]:
+                problems.append("the reader saw something else: " + line.text)
+    if sum(i < stop for i in read) < 3:
+        problems.append("hardly any reads before the lender stopped")
+    if not any(i < stop for i in said(lines, lender, "called back")):
+        problems.append("the first lender never heard the panel, so nothing is tested")
+
+    if not restarted:
+        if len(ready[lender]) != 1 or said(lines, panel, "session 1 closed"):
+            problems.append("the twin failed: the lender was started again")
+        if sum(i > stop for i in read) < 15:  # more than a second
+            problems.append("the twin failed: the reader did not go on reading")
+        return problems
+
+    problems += not_started(
+        lines,
+        [(panel, "session 1 closed"), (panel, "session 2 opened")]
+        + [(lender, "is a later one"), (lender, "notice sent")]
+        + [(lender, "memory freed"), (lender, "user sees: removed")]
+        + [(reader, "let go")],
+    )
+    if [len(ready[name]) for name in (lender, reader)] != [2, 2]:
+        problems.append("the lender and the reader were not both started exactly twice")
+    if problems:
+        return problems
+    again, reader_again = ready[lender][1], ready[reader][1]
+    opened = said(lines, panel, "session 2 opened")[0]
+
+    late = sum(stop < i < reader_again for i in read)
+    if late > 10:  # a second
+        problems.append("the reader went on for {} reads".format(late))
+    if any(again < i < reader_again for i in read):
+        problems.append("the first reader could still read when the second lender ran")
+
+    # The kernel stops the lender that crashes, and perhaps the first reader when the
+    # memory disappears. After that nobody does anything that is not allowed.
+    crashes = faults(lines)
+    if values["FAILS"] == "crashes" and not any(i > stop for i in crashes):
+        problems.append("the kernel did not report the crash")
+    if any(not stop < i < reader_again for i in crashes):
+        problems.append("illegal memory access: " + lines[crashes[-1]].text)
+
+    # A signal to the first session must reach nobody. One to the second must be heard.
+    old_calls = [i for i in said(lines, panel, "calls session 1") if i > opened]
+    new_calls = said(lines, panel, "calls session 2")
+    heard = [i for i in said(lines, lender, "called back") if i > opened]
+    if len(old_calls) < 5 or not new_calls or not heard:
+        problems.append("the panel did not call both sessions")
+    elif heard[0] < new_calls[0]:
+        problems.append("a call to the first session reached the second lender")
+
+    # The first lender had set its clock to three seconds, when the user takes back the
+    # file. It must have stopped before that, and the second one must not hear it ring,
+    # but wait for three seconds of its own. The reader reads ten times a second.
+    before = sum(i < reader_again for i in read)
+    own_time = sum(reader_again < i < said(lines, lender, "notice sent")[0] for i in read)
+    if before >= 28:
+        problems.append("the first clock had already rung, so nothing is tested")
+    if own_time < 15:  # the first clock would have rung after about six
+        problems.append("the second lender took the file back after {} reads".format(own_time))
+    return problems
+
+
 ATTEMPTS = {"secret", "scoped", "log", "trace", "io_mem", "io_port", "irq", "rm", "timer"}
 
 # What each intruder must be granted, besides the file it is allowed to read.
@@ -299,6 +389,11 @@ def loan(revoke="yes", obey="no", to_anyone="no", pause="yes", cores="1"):
     return {**values, "TOKEN": secrets.token_hex(16)}
 
 
+def restart(fails, heartbeat="yes"):
+    values = {"FAILS": fails, "HEARTBEAT": heartbeat}
+    return {**values, "TOKEN": secrets.token_hex(16)}
+
+
 def scenarios():
     """Return (name, run script, values, finished, judge). New secrets each time."""
     files = {"PUBLIC": secrets.token_hex(16), "SECRET": secrets.token_hex(16)}
@@ -311,6 +406,9 @@ def scenarios():
 
     def loan_done(lines):
         return said(lines, "init -> lender", "test over")
+
+    def restart_done(lines):
+        return said(lines, "init -> inner -> panel", "test over")
 
     def intruders_done(lines):
         return all(said(lines, "init -> " + name, "done") for name in INTRUDERS)
@@ -328,6 +426,14 @@ def scenarios():
                 ("twin: loan given to anyone", loan(to_anyone="yes")),
                 ("loan taken back, two cores", loan(pause="no", cores="2")),
                 ("twin: two cores, not taken back", loan("no", pause="no", cores="2")),
+            )
+        ),
+        *(
+            (name, "restart", values, restart_done, judge_restart)
+            for name, values in (
+                ("lender hangs and is started again", restart("hangs")),
+                ("lender crashes and is started again", restart("crashes")),
+                ("twin: lender hangs, nobody notices", restart("hangs", "no")),
             )
         ),
     ]
