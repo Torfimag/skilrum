@@ -5,7 +5,7 @@
 *Högst tre i Nästa och högst en i Pågår.*
 
 - **Pågår:** omstart av en utlånare som slutat fungera, som fast test. Byggt, väntar på godkännande
-- **Nästa:** P1.2, jämför med Genodes eget Rust-stöd · F3, kontrollera datorn när den kommer. P0.1 med Goa och P0.2 väntar på den
+- **Nästa:** P1.3, beslut D6 (språk för skalet) · F3, kontrollera datorn när den kommer. P0.1 med Goa och P0.2 väntar på den
 
 ## Pass
 
@@ -13,6 +13,7 @@
 
 | Datum | Klart | Nästa |
 |---|---|---|
+| 2026-12-29 | P1.2: samma program som `test-logic` i Rust med std, byggt som Goa gör och kört på Genodes kärna i QEMU. Samma 31 rader som C++-varianten, men std drar in C-biblioteket (libc/vfs/libm/posix ≈3 MB), kräver ≈3× RAM och ≈1,6× kapabiliteter, är bara x86-64 och når inte Genodes sessioner. Underlag till BR112 i `skilrum-plan` PR 4 (ovanpå PR 3). Ingen ändring i rättighetskärnan; bara den här loggraden i `skilrum` | Läsa och slå ihop PR 3, sedan P1.3 (beslut D6) |
 | 2026-12-29 | P1.1 sammanslagen. Omstartsprovet är ett fast test i `./test 2`: utlånaren hänger sig eller kraschar, och en inre `init` startar om den på cirka 0,4 sekunder. Därefter läser ingen, och inget från den första når den andra. Med tvilling | Läsa och slå ihop, sedan P1.2 |
 | 2026-12-29 | P1.1 efter din tredje fråga: vad `Copy` kräver av skalet är nedskrivet, och R6 säger att bara förmedlaren når mappen (2.3). Provat i kopior: en öppen fil i Genode följer namnet och inte filen. `init` startar om en utlånare som hängt sig eller kraschat på 0,7–0,8 sekunder, och inget från den gamla når den nya | Läsa och slå ihop, sedan omstartsprovet som fast test och P1.2 |
 | 2026-12-29 | P1.1 efter din andra granskning: filväljaren måste kvittera att den är stängd, logiken beställer kopian, och numren får aldrig lämna förmedlaren. `show` svarar helt, avkortat eller inget, och R8 säger att ett avkortat namn inte går att välja (2.2). Nya fasta tester: två processorkärnor, och Genodes eget typsnitt | Läsa och slå ihop, sedan P1.2 |
