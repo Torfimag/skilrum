@@ -1,6 +1,6 @@
 # Regler
 
-*Version 2.0 · Senast ändrad 2026-12-26 · Godkänd av projektägaren. En regel ändras bara med projektägarens godkännande. Kan en regel inte uppfyllas skrivs det här, den tas inte bort i tysthet.*
+*Version 2.1 · Senast ändrad 2026-12-29 · Godkänd av projektägaren. En regel ändras bara med projektägarens godkännande. Kan en regel inte uppfyllas skrivs det här, den tas inte bort i tysthet.*
 
 *Varje test har regelns nummer i sitt namn, t.ex. `r10_…`. Kolumnen "Från" anger milstolpen då testet senast ska finnas. `./test 1` läser tabellerna nedan, så behåll deras form.*
 
@@ -20,9 +20,9 @@ Antal regler: 19
 
 | Nr | Regel | Så testas den | Från |
 |---|---|---|---|
-| R1 | Rättighetskartan listar allt som varje egen komponent får: tjänster, inmatning och minnesgräns. Det som inte står där finns inte | Skript jämför karta, konfiguration och det Genode rapporterar medan systemet kör | P2 |
+| R1 | Rättighetskartan listar allt som varje egen komponent får: tjänster, inmatning och minnesgräns. Det som inte står där finns inte. Varje program får bara skriva i sin egen loggsession | Skript jämför karta, konfiguration och det Genode rapporterar medan systemet kör, och underkänner en öppen loggkoppling | P2 |
 | R2 | Visaren får bara innehållet i den valda filen. Den har aldrig en koppling till filsystemet och kan inte ändra filen | Två grannfiler med unik text. Visaren försöker nå dem och filsystemet | P2 |
-| R3 | Visaren har ingen väg ut utom sitt eget fönster. Dess logg stannar på datorn, och den kan inte läsa någon logg | Ett försök per väg mot en attrapp. Den unika texten får inte finnas i något som lämnar visaren | P2 |
+| R3 | Visaren har ingen väg ut utom sitt eget fönster. Dess logg stannar på datorn. Den kan inte läsa någon logg och inte skriva i någon annans namn | Ett försök per väg mot en attrapp. Den unika texten får inte finnas i något som lämnar visaren | P2 |
 | R19 | Visaren får inga tangenttryckningar | Skriv en slumpad text, både när visaren är aktiv och när den inte är det | P2 |
 
 ## När användaren väljer fil

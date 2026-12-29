@@ -1,5 +1,5 @@
 # 0001 Byggsystem för tester på Genodes egen kärna
-Datum: 2026-12-28 · Status: föreslaget · Register: BR135
+Datum: 2026-12-28 · Status: beslutat 2026-12-29 · Register: BR135
 
 ## Fråga
 Vad bygger och startar våra program i lager 2: Goa eller Genodes eget byggsystem?
@@ -20,7 +20,7 @@ Alternativ 1. Prövat: `./test 2` bygger fyra program och kör fem scenarier på
 ## Följder, även de dåliga
 - 2 MB av Genode ligger i repot, 1,6 MB av det som signerade arkiv.
 - Genodes kompilator måste finnas, cirka 25 minuters bygge där den färdiga inte går att hämta.
-- Byggsystemet är från 26.02 och resten från 26.10.2. Det fungerar, men bör bytas.
+- Byggsystemet är från 26.10.1, den senaste märkta versionen i Genodes källkod, och resten från 26.10.2.
 - Startvägen skiljer sig från Sculpts, som startar med GRUB. Det är ett skäl till att lager 3 finns.
 
 ## När ska det omprövas?
