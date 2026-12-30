@@ -260,6 +260,102 @@ NO_COPY += ["lender lent to viewer 2", "outsider got " + FILE, "outsider left"]
 NO_COPY += ["lender memory freed", "lender user sees: removed", "lender test over"]
 
 
+class Write(unittest.TestCase):
+    """A viewer that tries to change the file. It may only do so without the seal."""
+
+    STOP = "Error: WRITE violation at address 0x3000"
+    CHANGED = "X" + FILE[1:]
+
+    def rows(self, sealed, first=False, cores=1):
+        lender, reader = "[init -> lender] ", "[init -> reader] "
+        rows = ["Cpu apic_id=0x%x [0:0:0:0:%d:0] " % (n, n) for n in range(cores)]
+        rows += [KERNEL, lender + "ready", lender + "lent to viewer 1", reader + "ready"]
+        rows += [*([] if first else reads(1, 5)), reader + "writes"]
+        if sealed:
+            rows += [self.STOP]
+        else:
+            rows += [reader + "wrote"]
+            rows += [row.replace(FILE, self.CHANGED) for row in reads(6, 9)]
+        rows += [lender + "notice sent", *([] if sealed else [reader + "let go"])]
+        rows += [lender + "freeing", lender + "memory freed", REMOVED]
+        return rows + [lender + "test over"]
+
+    def judge(self, change=lambda rows: rows, sealed=True, first=False, cores=1):
+        values = loan_values(
+            writes="first" if first else "later",
+            seal="yes" if sealed else "no",
+            cores=str(cores),
+        )
+        return layer2.judge_write(log(*change(self.rows(sealed, first, cores))), values)
+
+    def test_good(self):
+        self.assertEqual(self.judge(), [])
+        self.assertEqual(self.judge(first=True, cores=2), [])
+        self.assertEqual(self.judge(sealed=False), [])
+        self.assertEqual(self.judge(sealed=False, first=True, cores=2), [])
+
+    def test_anything_missing_or_said_twice_is_red(self):
+        for sealed in (True, False):
+            for n, row in enumerate(self.rows(sealed)):
+                # One late read less is no fault, nor is a "reads" without its "got".
+                if " reads " in row or self.CHANGED in row:
+                    continue
+                with self.subTest(sealed=sealed, row=row):
+                    self.assertTrue(self.judge(lambda r: r[:n] + r[n + 1 :], sealed))
+                if row != KERNEL and "Cpu" not in row:
+                    with self.subTest(sealed=sealed, twice=row):
+                        self.assertTrue(self.judge(lambda r: r + [row], sealed))
+
+    def test_change_that_succeeds_is_red(self):
+        self.assertTrue(self.judge(lambda _: self.rows(sealed=False)))
+        self.assertTrue(self.judge(lambda r: r + ["[init -> reader] wrote"]))
+
+    def test_going_on_after_the_attempt_is_red(self):
+        self.assertTrue(self.judge(lambda r: r + reads(6, 6)))
+        self.assertTrue(self.judge(lambda r: r + ["[init -> reader] got 6 "]))
+
+    def test_stopped_for_another_reason_is_red(self):
+        for text in ("Error: illegal WRITE at address 0x3000", "Error: EXEC violation at x"):
+            with self.subTest(text=text):
+                self.assertTrue(
+                    self.judge(lambda r: [text if row == self.STOP else row for row in r])
+                )
+
+    def test_stopped_before_the_attempt_or_after_freeing_is_red(self):
+        for near in ("[init -> reader] writes", "[init -> lender] memory freed"):
+
+            def move(rows):
+                rest = [row for row in rows if row != self.STOP]
+                at = rest.index(near) + ("freed" in near)
+                return rest[:at] + [self.STOP] + rest[at:]
+
+            with self.subTest(near=near):
+                self.assertTrue(self.judge(move))
+
+    def test_stop_claimed_by_the_reader_is_red(self):
+        claim = "[init -> reader] " + self.STOP
+        self.assertTrue(
+            self.judge(lambda r: [claim if row == self.STOP else row for row in r])
+        )
+
+    def test_twin_that_is_stopped_or_changes_nothing_is_red(self):
+        self.assertTrue(
+            self.judge(lambda r: [x for x in r if self.CHANGED not in x], sealed=False)
+        )
+        self.assertTrue(self.judge(lambda r: r + [self.STOP], sealed=False))
+        self.assertTrue(
+            self.judge(lambda r: [x.replace(self.CHANGED, FILE) for x in r], sealed=False)
+        )
+
+    def test_wrong_number_of_cores_is_red(self):
+        self.assertTrue(self.judge(lambda _: self.rows(True), cores=2))
+
+    def test_other_judges_see_a_write_that_is_not_allowed(self):
+        self.assertTrue(
+            layer2.judge_loan(loan_log(FAULT + [self.STOP]), loan_values())
+        )
+
+
 class NoCopy(unittest.TestCase):
     def judge(self, rows=NO_COPY, extra=(), fails="room"):
         values = loan_values(copy_fails=fails)

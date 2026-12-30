@@ -32,8 +32,9 @@ Here now:
   Rust with `unsafe`.
 - `tests/boundary/` — random input through that boundary.
 - `tools/` — the conductor, which builds, starts QEMU and judges.
-- `docs/` — the 19 rules (`regler.md`, in Swedish), the log and
-  decision records.
+- `docs/` — the 19 rules (`regler.md`), what each program may reach
+  (`rattighetskarta.md`) and how it may use it (`kontrakt.md`), all in
+  Swedish, the log and decision records.
 - `third_party/genode/` — a locked copy of what we need from Genode.
 - `genode-derived/` — for code derived from Genode's source; see the
   licence note below. Empty.
@@ -68,10 +69,10 @@ tools/install_tool_chain
 
 What `./test 2` shows so far, with small test programs and not the real
 components: a program that is given one file cannot reach its
-neighbour or any other service we try, borrowed memory cannot be read
-after it is taken back, and a program that lets go in time lives on. When
-to lend and take back is decided by the Rust logic. Each
-refusal has a twin with exactly that right, which must succeed.
+neighbour or any other service we try, borrowed memory cannot be changed
+and cannot be read after it is taken back, and a program that lets go in
+time lives on. When to lend and take back is decided by the Rust logic.
+Each refusal has a twin with exactly that right, which must succeed.
 
 ## Licence
 

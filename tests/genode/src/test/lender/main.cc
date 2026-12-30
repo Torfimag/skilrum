@@ -16,6 +16,9 @@
  *         to_anyone="yes" disobeys in another way, and gives the memory to every
  *         viewer that has a session. It is the twin for the program "outsider".
  *
+ *         seal="no" leaves out the step that makes the memory read-only for the
+ *         viewer. It is the twin that shows that the test can see a change.
+ *
  *         quick="yes" takes back the first three loans soon after they were lent,
  *         and never the fourth. It is for the program "visitor".
  *
@@ -98,13 +101,15 @@ struct Lender::Copy : Noncopyable
 	Env                          &_env;
 	Attached_rom_dataspace const &_token;
 	Failure                       _failure;   /* of the next copy */
+	bool                   const  _seal;
 
 	Instance instance { "first" };
 
 	Constructible<Attached_ram_dataspace> _ram { }, _filling[256] { };
 
-	Copy(Env &env, Attached_rom_dataspace const &token, Failure const &failure)
-	: _env(env), _token(token), _failure(failure) { }
+	Copy(Env &env, Attached_rom_dataspace const &token, Failure const &failure,
+	     bool seal)
+	: _env(env), _token(token), _failure(failure), _seal(seal) { }
 
 	bool exists() const { return _ram.constructed(); }
 
@@ -149,6 +154,15 @@ struct Lender::Copy : Noncopyable
 
 		try {
 			_ram.construct(_env.ram(), _env.rm(), SIZE);
+
+			/*
+			 * From now on the memory can only be attached for reading, whoever
+			 * does it, and that cannot be undone. This program keeps the
+			 * attachment it already has and can still fill it.
+			 */
+			if (_seal)
+				_env.ram().seal(_ram->cap());
+
 			if (failure == "error")
 				throw Out_of_ram();
 		}
@@ -512,7 +526,8 @@ struct Lender::Main
 	Timer::Connection _timer { _env };
 
 	Copy        _copy  { _env, _token, _config.node().attribute_value(
-	                     "copy_fails", Copy::Failure("no")) };
+	                     "copy_fails", Copy::Failure("no")),
+	                     _config.node().attribute_value("seal", true) };
 	Shell       _shell { _copy, _timer, _config.node() };
 	Sliced_heap _heap  { _env.ram(), _env.rm() };
 	Root        _root  { _env, _heap, _shell };

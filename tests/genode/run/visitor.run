@@ -1,14 +1,18 @@
 # One program is a viewer again and again. VISIT says what it does: with "loans" it is
 # alone with the lender, and with "crowd" the reader already has the file. NUMBERS is
 # how many viewers the lender can give a number.
+#
+# The visitor changes one of its files. That must not reach the next viewer even if
+# the seal is missing, so with "loans" it is.
 
 source [file dirname [info script]]/common.inc
 
 set quick [expr {[given VISIT] == "loans" ? "yes" : "no"}]
+set seal  [expr {[given VISIT] == "loans" ? "no" : "yes"}]
 
 set lender [start lender test-lender "
     + service ROM | label: token | + parent
-    + service Timer | + child timer" "| quick: $quick | numbers: [given NUMBERS]" ROM]
+    + service Timer | + child timer" "| quick: $quick | numbers: [given NUMBERS] | seal: $seal" ROM]
 
 set reader ""
 if {[given VISIT] == "crowd"} {
