@@ -1,6 +1,6 @@
 # Kontraktet för förmedlaren
 
-*Version 1.0 · Senast ändrad 2026-12-30 · Gäller när projektägaren har godkänt den. Reglerna i `regler.md` går före. `rattighetskarta.md` säger vad varje program når. Det här säger hur det får användas.*
+*Version 1.1 · Senast ändrad 2026-12-30 · Gränserna är godkända av projektägaren 2026-12-30 (BR198, BR199). Reglerna i `regler.md` går före. `rattighetskarta.md` säger vad varje program når. Det här säger hur det får användas.*
 
 Läget för varje rad:
 - **Provat:** kört på Genodes egen kärna i QEMU, med testprogram. Förmedlaren själv är inte byggd än.
@@ -11,8 +11,8 @@ Läget för varje rad:
 
 | Fråga | Svar | Regel | Läge |
 |---|---|---|---|
-| Vilka filer kan väljas? | Bara vanliga filer som ligger direkt i mappen. Inga undermappar, inga länkar | R6 | Krav P2.3 |
-| Var går mappens gräns? | Mappen är ett eget filsystem. Utanför finns inget att nå, inte ens för en övertagen förmedlare | R6 | Provat |
+| Vilka filer kan väljas? | Bara vanliga filer som ligger direkt i mappen. Inga länkar. Inga undermappar, men det är en förenkling i POC:en och ingen säkerhetsgräns. Se avsnitt 7 | R6 | Krav P2.3 |
+| Var går mappens gräns? | Mappen, med allt under den, är ett eget filsystem. Det ligger som en avbild i en fil. Utanför finns inget att nå, inte ens för en övertagen förmedlare | R6 | Provat, för läsning och med avbilden i minnet. Avbild på en riktig disk: krav P4.4 |
 | Kan en länk leda ut? | Inte ur ett eget filsystem. Förmedlaren öppnar dessutom aldrig en länk, inte heller en som pekar inom mappen | R6 | Provat, krav P2.3 |
 | Vilka filtyper? | Alla. Förmedlaren tittar aldrig på innehållet eller på filändelsen. En lista över tillåtna ändelser skyddar inte, eftersom namnet inte säger vad filen innehåller | R17 | Krav P2.3 |
 | Hur stor får den vara? | Högst 1 MB (1 048 576 byte), oavsett hur mycket minne som finns. Storleken kontrolleras innan något minne begärs | R6 | Krav P2.3 |
@@ -36,9 +36,13 @@ Det som inte står här får inte skickas. Den som tar emot kontrollerar, även 
 |---|---|---|---|---|
 | viewer | broker | En begäran, som är att öppna sessionen. Hämta kopian. Be om att få besked. Stänga | Namn, mapp, filter eller annan uppgift (R4) | Högst fyra sessioner. En begäran åt gången |
 | broker | viewer | Kopian, en gång. Beskedet "återtagen" | Namn, tid, skäl eller nummer (R5) | Storleken, innan den läser |
-| broker | picker | Rader med visad text och radnummer. Hur många filer som inte visas. Skälet till ett nej. Vad som är utlånat | Innehåll, originalnamn, nummer på visare eller begäran | Högst 500 rader, högst 762 byte per rad, bara tecken som får visas |
-| picker | broker | Ett av: ett radnummer, avbryt. Senare: ta tillbaka | Text | Att raden finns, och att begäran är den som pågår. Ett svar per begäran (R16) |
+| broker | picker | Listans nummer. Rader med sort, radnummer och visad text. Hur många filer som inte visas. Skälet till ett nej. Vad som är utlånat | Innehåll, originalnamn, nummer på visare eller begäran | Högst 500 rader, högst 762 byte per rad, bara tecken som får visas, bara sorter den känner till |
+| picker | broker | Ett av: listans nummer och ett radnummer, eller avbryt. Senare: ta tillbaka | Text | Att listan är den som visas nu, att raden finns och är en fil, och att begäran är den som pågår. Ett svar per begäran (R16) |
 | viewer | picker | Inget. Ingen koppling finns | – | – |
+
+**Radens sort** är alltid *fil* i POC:en. *Mapp* kommer senare. En rad av okänd sort visas inte och går inte att välja.
+
+**Listans nummer** börjar på 1 för varje begäran och ökar när en ny lista visas. I POC:en finns bara en lista per begäran. Numret säger inget om visaren eller begäran. *Krav P3.1, med test: ett svar med fel listnummer eller okänd sort ger ingen rätt (R12, R16).*
 
 **Indirekta vägar:**
 - En begäran från viewer öppnar pickers fönster. Därför måste viewer vänta efter ett avbrott (R13).
@@ -96,3 +100,13 @@ Mätt i QEMU, med en visare som försöker ta all processortid:
 - **picker** loggar aldrig ett filnamn. Ett namn med radbrytning kunde annars bli en egen rad (R7).
 - **viewer** kan skriva vad som helst i sin egen logg. Den stannar på datorn (R3), och inget den skriver räknas som bevis.
 - **Skälet till ett nej** visas för användaren i picker och står i brokers logg. viewer får bara veta nej.
+
+## 7. Förberett för senare
+
+POC:en har en enda mapp utan undermappar. Inget här ska behöva skrivas om när det blir fler *(förslag, BR200)*:
+
+| Senare | Så passar det | Förberett nu |
+|---|---|---|
+| Undermappar | De ligger inne i samma filsystem, så gränsen är densamma. Uppåt och åt sidan finns inget | Radens sort. Listans nummer, så att ett klick på rad 3 aldrig gäller rad 3 i en mapp som just öppnats |
+| Fler domäner | Ett eget filsystem och en egen förmedlare per domän. Ingen förmedlare når två | Logiken känner varken till namn eller mappar |
+| En hel undermapp till ett program | Den ligger inne i domänen, så där räcker inte ett eget filsystem. Varje väg måste kontrolleras av en egen del | Inget. Kommer efter 1.0 |

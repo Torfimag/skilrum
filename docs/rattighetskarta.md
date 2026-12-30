@@ -1,6 +1,6 @@
 # Rättighetskarta
 
-*Version 1.1 · Senast ändrad 2026-12-30 · Gäller när projektägaren har godkänt den. Hör till reglerna R1 och R17. En ändring som ger någon mer rätt kräver ett skäl i samma pull request. Regelkontrollen (P2.4) ska läsa tabellerna, så behåll deras form.*
+*Version 1.2 · Senast ändrad 2026-12-30 · Gäller när projektägaren har godkänt den. Hör till reglerna R1 och R17. En ändring som ger någon mer rätt kräver ett skäl i samma pull request. Regelkontrollen (P2.4) ska läsa tabellerna, så behåll deras form.*
 
 **Kartan svarar på en fråga: vad kan varje program nå?** Det som inte står här finns inte. Namnen är de som används i konfigurationen.
 
@@ -89,8 +89,8 @@ Tangentbord, nätverk, urklipp, skärmbild, andras loggar, avlyssning (`TRACE`),
 3. **Servern ser ett namn som vi har skrivit, aldrig ett som programmet valt.** Kopplingen skriver över det. Undantaget är vilken mapp programmet ber typsnittsservern om.
 4. **Typsnitt räknas inte som användarens filer** (R2, BR196). Tjänsten heter `File_system`, men servern har bara typsnitt.
 5. **C-biblioteket ska inte in i filväljaren** (BR197). Dialogbiblioteket ritar med `menu_view`, som avgör vilken rad musen pekar på och drar in C-biblioteket. Före P3.1 provas om filväljaren kan rita listan själv.
-6. **Mappen är ett eget filsystem,** inte en mapp i ett större *(förslag, BR198)*. En mapp i ett större filsystem är ingen säker gräns, eftersom länkar leder ut ur den *(provat)*. I ett eget finns inget utanför.
-7. **Visaren får lägst processortid** *(förslag, BR199)*. Kärnan delar tiden per tråd, så ett program med många trådar tränger annars undan de andra *(provat)*.
+6. **Mappen är ett eget filsystem,** inte en mapp i ett större (BR198). Det ligger som en avbild i en fil. En mapp i ett större filsystem är ingen säker gräns, eftersom länkar leder ut ur den *(provat)*. I ett eget finns inget utanför.
+7. **Visaren får lägst processortid** (BR199). Kärnan delar tiden per tråd, så ett program med många trådar tränger annars undan de andra *(provat)*.
 
 ## Genodes delar som vi måste lita på
 
@@ -100,6 +100,7 @@ Tangentbord, nätverk, urklipp, skärmbild, andras loggar, avlyssning (`TRACE`),
 | nitpicker | Alla fönster, all inmatning |
 | Drivrutiner för skärm, mus och tangentbord | Sin hårdvara |
 | Filservern | Filsystemet med mappen. Den håller förmedlaren till läsning |
+| `vfs_block`, som gör avbilden till en disk, och filservern under den | Avbilden med mappen. Förmedlaren når ingen av dem |
 | timer | Klockan |
 
 ## Provat 2026-12-30, i QEMU på Genodes egen kärna
