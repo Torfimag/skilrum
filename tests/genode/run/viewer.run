@@ -1,0 +1,15 @@
+# The document viewer shows a file. CONTENT is the file, and GIVES and TAKES_BACK say
+# what the broker does. STEPS is what the user does.
+
+source [file dirname [info script]]/window.inc
+
+create_boot_directory
+install_window_parts
+install_file content [given CONTENT]
+
+set programs "[broker "| gives: [given GIVES] | length: [given LENGTH] | takes_back_ms: [given TAKES_BACK]"][font_server viewer_font viewer][viewer]"
+set inner [inner { broker viewer viewer_font "viewer -> view" } $programs \
+	[concat test-broker content $font_modules $viewer_modules]]
+
+install_config "config[parent_provides][start_timer][nitpicker]$inner[desk [given STEPS]]\n-\n"
+build_boot_image { test-broker test-desk viewer }

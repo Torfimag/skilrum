@@ -1,0 +1,24 @@
+# A program in the place of the viewer tries to change things at the font server. With
+# OPEN the server allows it, which is the twin.
+
+source [file dirname [info script]]/window.inc
+
+set server [font_server viewer_font viewer]
+set fonts ""
+if {[given OPEN] == "yes"} {
+	set fonts "/font"
+	regsub {root: /font} $server "root: / | writeable: yes" server
+	regsub {\+ rom Vera.ttf} $server "+ rom Vera.ttf\n      + ram" server }
+
+set scribbler "
++ start viewer | caps: 150 | ram: 4M | priority: -1
+  + binary test-scribbler
+  + config | fonts: $fonts
+  + route[modules { ld.lib.so test-scribbler }]
+    + service File_system | label_prefix: font -> | + child viewer_font | identity: viewer[own viewer]"
+
+create_boot_directory
+install_window_parts
+install_config "config[parent_provides][start_timer][nitpicker][inner { viewer viewer_font } \
+	$server$scribbler [concat test-scribbler $font_modules]]\n-\n"
+build_boot_image { test-scribbler }

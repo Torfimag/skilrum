@@ -1,0 +1,41 @@
+# A program in the place of the viewer writes down all input that it gets, while the
+# user points at it, clicks, turns the wheel and types TYPED. FOCUS says what the
+# screen server allows.
+
+source [file dirname [info script]]/window.inc
+
+set listener "
++ start viewer | caps: 150 | ram: 8M | priority: -1
+  + binary test-listener
+  + config
+  + route[modules { ld.lib.so test-listener }]
+    + service Gui | + parent | label: viewer
+    + service Timer | + parent | label: viewer[own viewer]"
+
+set typed [given TYPED]
+set quarter [expr {[string length $typed]/4}]
+proc part { n } {
+	upvar quarter q typed t
+	return [string range $t [expr {$n*$q}] [expr {($n + 1)*$q - 1}]] }
+
+# The four parts are typed before the pointer is there, when it is, with the button
+# held down on the window, and after a click in it.
+set steps "
+    + wait | ms: 1500
+    + point | x: 700 | y: 600
+    + type | text: [part 0]
+    + point | x: 100 | y: 100
+    + type | text: [part 1]
+    + press
+    + type | text: [part 2]
+    + point | x: 120 | y: 100
+    + release
+    + type | text: [part 3]
+    + wheel | by: -7
+    + point | x: 140 | y: 100
+    + wait | ms: 500"
+
+create_boot_directory
+install_window_parts
+install_config "config[parent_provides][start_timer][nitpicker][inner viewer $listener test-listener][desk $steps]\n-\n"
+build_boot_image { test-listener test-desk }

@@ -14,10 +14,12 @@ import secrets
 import select
 import subprocess
 import time
-from typing import NamedTuple
 
 import font
 import genode
+import screen
+import window
+from lines import faults, not_started, parse, said
 
 BOOT_LIMIT = 60  # seconds. Normal is under 10, without hardware support
 
@@ -25,60 +27,10 @@ QEMU = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "Skylake-Client"]
 QEMU += ["-m", "512", "-display", "none", "-net", "none", "-no-reboot"]
 QEMU += ["-serial", "stdio", "-append", "serial"]
 
-SENDER = re.compile(rb"\[(init(?: -> [A-Za-z0-9_]+)*)\] (.*)", re.DOTALL)
 CORE = re.compile(r"Cpu apic_id=0x[0-9a-f]+ ")
-COLOUR = re.compile(rb"\x1b\[[0-9;]*m")
-
-# The first is for memory that is not there, the second for memory that is there but
-# not for this use.
-FAULT = re.compile(r"(Error: )?(illegal \w+|\w+ violation) ")
-
-
-class Line(NamedTuple):
-    sender: str  # "" for the kernel, and for anything that is not well-formed
-    text: str
-    raw: bytes
 
 
 # --- Decisions. No side effects, so they can be tested. ----------------------
-
-
-def parse(log):
-    """Split the log into lines. An unfinished last line is ignored."""
-    lines = []
-    for raw in log.split(b"\n")[:-1]:
-        if raw.endswith(b"\r"):
-            raw = raw[:-1]
-        match = SENDER.fullmatch(raw)
-        sender, text = match.groups() if match else (b"", raw)
-        text = COLOUR.sub(b"", text).decode("utf-8", "backslashreplace")
-        lines.append(Line(sender.decode("ascii"), text, raw))
-    return lines
-
-
-def said(lines, sender, text):
-    """Return the positions where the sender wrote exactly this text."""
-    return [i for i, line in enumerate(lines) if line[:2] == (sender, text)]
-
-
-def faults(lines):
-    """Return the positions of illegal memory accesses, reported by the kernel."""
-    return [
-        i
-        for i, line in enumerate(lines)
-        if line.sender == "" and FAULT.match(line.text)
-    ]
-
-
-def not_started(lines, expected):
-    """Return problems if the kernel or a program did not start."""
-    problems = []
-    if not said(lines, "", "kernel initialized"):
-        problems.append("the kernel did not start")
-    for sender, text in expected:
-        if len(said(lines, sender, text)) != 1:
-            problems.append("[{}] did not write {!r} once".format(sender, text))
-    return problems
 
 
 def judge_hello(lines, _):
@@ -725,6 +677,7 @@ def scenarios():
                 ("twin: copies twice", restart("copies", checks="no")),
             )
         ),
+        *window.scenarios(),
     ]
 
 
@@ -773,5 +726,8 @@ def steps(folder):
             log, problems = boot(image[0], finished, values.get("CORES", "1"))
             (folder / (file_name + ".log")).write_bytes(log)
             problems += judge(parse(log), values)
+            for title, picture in screen.pictures(parse(log), window.DESK).items():
+                name_of_picture = "{}-{}.png".format(file_name, title)
+                (folder / name_of_picture).write_bytes(screen.png(picture))
             output = log.decode("utf-8", "backslashreplace")
         yield name, problems, output, hashes
