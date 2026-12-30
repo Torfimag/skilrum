@@ -1,6 +1,6 @@
 # Kontraktet för förmedlaren
 
-*Version 1.1 · Senast ändrad 2026-12-30 · Gränserna är godkända av projektägaren 2026-12-30 (BR198, BR199). Reglerna i `regler.md` går före. `rattighetskarta.md` säger vad varje program når. Det här säger hur det får användas.*
+*Version 1.2 · Senast ändrad 2026-12-30 · Gränserna är godkända av projektägaren 2026-12-30 (BR198, BR199). Reglerna i `regler.md` går före. `rattighetskarta.md` säger vad varje program når. Det här säger hur det får användas.*
 
 Läget för varje rad:
 - **Provat:** kört på Genodes egen kärna i QEMU, med testprogram. Förmedlaren själv är inte byggd än.
@@ -21,7 +21,7 @@ Läget för varje rad:
 | Om filen ändras under kopieringen? | Kopieringen avbryts om storlek eller ändringstid skiljer sig från listan, före eller efter, eller om antalet lästa byte inte är exakt storleken | R6 | Krav P3.2 |
 | Om den försvinner under kopieringen? | Samma sak: ingen kopia, och visaren får nej | R14 | Krav P3.2 |
 | Kan en halv kopia lånas ut? | Nej. Logiken lånar bara ut det som skalet sagt är helt | R14 | Logik, provat |
-| Hur vet visaren exakt storlek? | Kopian börjar med version och längd. Genode visar annars bara hela sidor om 4 kB | R5 | Krav P2.3 |
+| Hur vet visaren exakt storlek? | Kopian börjar med version, som är 1, och längd. De är fyra byte var, med den lägsta först. Sedan kommer filen. Genode visar annars bara hela sidor om 4 kB | R5 | Visaren: provat. Förmedlaren: krav P2.3 |
 | Kan filen ändras medan den visas? | Originalet kan det, men inte kopian. Den är förseglad | R2, R6 | Provat |
 | Långa och felaktiga namn? | Visas hela, med koder för det som inte går att visa. Ett avkortat namn går aldrig att välja. Utan visningsbart namn räknas filen men visas inte | R7, R8 | Logik |
 | Många filer i mappen? | Högst 500 rader. Finns det fler sägs hur många som inte visas | R13 | Krav P3.1 |
@@ -55,8 +55,8 @@ Att nå en tjänst är inte att få använda den hur som helst. Här står grän
 | Tjänst | Programmet får | Gränsen sätts av |
 |---|---|---|
 | ROM `file` | Läsa kopian, en per ja, tills den tas tillbaka | broker och kärnan |
-| Gui | Skapa, flytta och stänga egna fönster i sitt lager, och rita i dem. Se musen över dem, och skärmens storlek. Inga tangenter, inget av andras fönster | nitpickers konfiguration |
-| File_system `font` | Lista och läsa typsnitten | viewer_font, picker_font |
+| Gui | Skapa, flytta och stänga egna fönster i sitt lager, och rita i dem. Se muspekaren över dem, och skärmens storlek. Inga tangenter, inget av andras fönster. Visaren får inte heller klick eller hjul | nitpickers konfiguration |
+| File_system `font` | Lista och läsa allt i servern, som bara är typsnitt | viewer_font, picker_font |
 | File_system `documents` | Lista, se storlek och tid, läsa | Filservern |
 | Picker | Det som står i avsnitt 2 | broker |
 | Timer | Fråga om tiden och bli väckt, hur ofta som helst | **Ingen gräns** |
