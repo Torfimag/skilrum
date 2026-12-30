@@ -30,6 +30,14 @@ class Characters(unittest.TestCase):
         self.assertEqual(len(set(characters)), 156)
         self.assertNotIn("\\", characters)
 
+    def test_the_list_for_files_is_longer(self):
+        source = (genode.ROOT / "text/tests/text.rs").read_text(encoding="utf-8")
+        characters = font.shown_in_files(source)
+        self.assertEqual(len(characters), 199)
+        self.assertEqual(len(set(characters)), 199)
+        self.assertTrue(set("\\×÷€…å") <= set(characters))
+        self.assertNotIn("\u00ad", characters)
+
 
 class GenodesFont(unittest.TestCase):
     """What was found with another program, fontTools, on 2026-12-29."""

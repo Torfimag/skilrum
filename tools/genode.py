@@ -19,6 +19,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 LOCKED = ROOT / "third_party" / "genode"
 TREE = LOCKED / "tree"
 OURS = ROOT / "tests" / "genode"
+COMPONENTS = ROOT / "components"
 BUILD = ROOT / "build" / "genode"
 DEPOT = BUILD / "depot"
 
@@ -26,10 +27,37 @@ DEPOT = BUILD / "depot"
 # so what runs is what was tested. It uses nothing from Linux.
 RUST_TARGET = "x86_64-unknown-linux-gnu"
 LOGIC = ROOT / "build" / "logic"
-LOGIC_FUNCTIONS = ["logic_loan_step", "logic_time_to_let_go_ms", "logic_show_name"]
+
+# Each crate becomes an object file with only what these functions need. The second is
+# for the viewer, which is not trusted. They are built apart, so that a change in the
+# one cannot change the other.
+OBJECTS = {
+    "logic.o": (
+        "boundary",
+        ["logic_loan_step", "logic_time_to_let_go_ms", "logic_show_name"],
+    ),
+    "text.o": ("boundary-text", ["text_open", "text_row", "text_up", "text_down"]),
+}
 
 # What the compiler may ask for without us writing it. Genode has all of them.
 LOGIC_MAY_NEED = {"memcpy", "memmove", "memset", "memcmp"}
+
+# What a window needs: the screen server, the program that draws for Genode's dialog
+# library, the font server, and the libraries they use. "text_area" is where Genode
+# keeps the dialog library.
+WINDOW_PARTS = {
+    "bin/x86_64/nitpicker": "2026-12-10",
+    "bin/x86_64/menu_view": "2026-12-10",
+    "bin/x86_64/text_area": "2026-12-10",
+    "bin/x86_64/sandbox": "2026-12-10",
+    "bin/x86_64/vfs": "2026-12-10",
+    "bin/x86_64/vfs_ttf": "2026-12-10",
+    "bin/x86_64/libc": "2026-12-10",
+    "bin/x86_64/libpng": "2026-12-08",
+    "bin/x86_64/zlib": "2026-11-14",
+}
+
+FONTS = "raw/ttf-bitstream-vera-minimal"
 
 # Sculpt OS 26.10.2. Changing a version is a decision (BR111), not maintenance.
 VERSIONS = {
@@ -37,13 +65,28 @@ VERSIONS = {
     "bin/x86_64/init": "2026-12-10",
     "src/base-hw-pc": "2026-12-10",
     "src/init": "2026-12-10",
+    "src/nitpicker": "2026-12-10",
+    "src/menu_view": "2026-12-10",
+    "src/text_area": "2026-12-10",
+    "src/sandbox": "2026-12-10",
+    "src/vfs": "2026-12-10",
+    "src/vfs_ttf": "2026-12-10",
+    **WINDOW_PARTS,
     "api/base": "2026-12-10",
     "api/base-hw": "2025-12-11",
     "api/os": "2026-12-08",
     "api/report_session": "2024-08-28",
     "api/sandbox": "2025-12-11",
     "api/timer_session": "2026-08-24",
-    "raw/ttf-bitstream-vera-minimal": "2019-02-25",
+    "api/gui_session": "2026-09-28",
+    "api/input_session": "2026-04-16",
+    "api/framebuffer_session": "2025-08-26",
+    "api/file_system_session": "2026-10-16",
+    "api/capture_session": "2026-09-28",
+    "api/event_session": "2026-04-16",
+    "api/gems": "2026-04-16",
+    "api/blit": "2025-04-28",
+    FONTS: "2019-02-25",
 }
 
 # Genode Labs Depot 17.05 <depot@genode.org>
@@ -135,10 +178,12 @@ def prepare():
         with tarfile.open(str(path)) as archive:
             archive.extractall(str(target), filter="data")
 
-    api = [
+    # The kernel's own headers are not for programs. "src/text_area" has the dialog
+    # library, which Genode does not publish on its own.
+    used = [
         DEPOT / "genodelabs" / name / version
         for name, version in VERSIONS.items()
-        if name in ("api/base", "api/timer_session", "api/os")
+        if (name.startswith("api/") and name != "api/base-hw") or name == "src/text_area"
     ]
     config = BUILD / "etc"
     config.mkdir()
@@ -146,7 +191,7 @@ def prepare():
         "GENODE_DIR   := {}\n".format(TREE)
         + "BASE_DIR     := $(GENODE_DIR)/repos/base\n"
         + "override KERNEL :=\n"
-        + "REPOSITORIES := {}\n".format(" ".join(str(p) for p in [OURS] + api))
+        + "REPOSITORIES := {}\n".format(" ".join(str(p) for p in [COMPONENTS, OURS] + used))
     )
     (config / "specs.conf").write_text("SPECS += genode x86_64\n")
     (config / "tools.conf").write_text("CROSS_DEV_PREFIX := {}\n".format(PREFIX))
@@ -169,36 +214,51 @@ def judge_logic_symbols(missing):
     return problems
 
 
+def library(package):
+    """Return the name of the file that Cargo makes of a package in 'OBJECTS'."""
+    return "lib{}.a".format(package.replace("-", "_"))
+
+
 def compile_logic():
-    """Compile the Rust logic to one object file with only what is called."""
-    command = ["cargo", "build", "--release", "--locked", "--package", "boundary"]
-    run(command + ["--target", RUST_TARGET, "--target-dir", LOGIC])
-    archive = LOGIC / RUST_TARGET / "release" / "libboundary.a"
-    target = LOGIC / "logic.o"
-    command = [PREFIX + "ld", "--relocatable", "--gc-sections"]
-    for name in LOGIC_FUNCTIONS:
-        command += ["--undefined", name]
-    run(command + ["-o", target, archive])
-    output = run([PREFIX + "nm", "--undefined-only", target])
-    problems = judge_logic_symbols(missing_symbols(output))
+    """Compile the Rust logic to object files with only what is called."""
+    problems = []
+    for target, (package, functions) in OBJECTS.items():
+        command = ["cargo", "build", "--release", "--locked", "--package", package]
+        run(command + ["--target", RUST_TARGET, "--target-dir", LOGIC])
+        archive = LOGIC / RUST_TARGET / "release" / library(package)
+        command = [PREFIX + "ld", "--relocatable", "--gc-sections"]
+        for name in functions:
+            command += ["--undefined", name]
+        run(command + ["-o", LOGIC / target, archive])
+        output = run([PREFIX + "nm", "--undefined-only", LOGIC / target])
+        found = judge_logic_symbols(missing_symbols(output))
+        problems += ["{}: {}".format(target, problem) for problem in found]
     if problems:
         raise Failed("\n".join(problems))
 
 
 def compile_programs():
-    names = sorted(p.parent.name for p in (OURS / "src" / "test").glob("*/target.mk"))
+    """Compile our own programs and the programs that test them."""
+    names = [
+        str(path.parent.relative_to(folder / "src"))
+        for folder in (COMPONENTS, OURS)
+        for path in sorted((folder / "src").glob("**/target.mk"))
+    ]
     if not names:
         raise Failed("no programs found")
-    env = {"LOGIC_OBJECT": str(LOGIC / "logic.o")}
+    env = {"LOGIC_OBJECT": str(LOGIC / "logic.o"), "TEXT_OBJECT": str(LOGIC / "text.o")}
     env["LOGIC_INCLUDE"] = str(ROOT / "boundary" / "include")
-    return run(["make"] + ["test/" + name for name in names], cwd=BUILD, env=env)
+    env["TEXT_INCLUDE"] = str(ROOT / "boundary" / "text" / "include")
+    return run(["make"] + names, cwd=BUILD, env=env)
 
 
 def boot_image(script, name, values):
     """Assemble a boot image from tests/genode/run/<script>.run."""
-    env = dict(values)
+    env = {name: value for name, value in values.items() if isinstance(value, str)}
     env["GENODE_BASE_HW_PC"] = VERSIONS["src/base-hw-pc"]
     env["GENODE_INIT"] = VERSIONS["src/init"]
+    folders = [name + "/" + VERSIONS[name] for name in [*WINDOW_PARTS, FONTS]]
+    env["WINDOW_PARTS"] = " ".join(str(DEPOT / "genodelabs" / f) for f in folders)
     command = [TREE / "tool/run/run", "--genode-dir", TREE, "--name", name]
     command += ["--specs", "genode hw x86_64 64bit x86 pc", "--board", "pc"]
     command += ["--repositories", "{} {}".format(OURS, TREE / "repos/base-hw")]

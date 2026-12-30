@@ -74,31 +74,39 @@ def mutants():
     return judge_mutants(json.loads(text))
 
 
-def fuzz(results):
-    corpus = WORK / "corpus"
+def fuzz(results, harness, object_file, most, seconds, least):
+    """Try random input on one of the object files, at most 'most' bytes each.
+
+    Fewer than 'least' inputs in a second is too few, but only ten seconds count.
+    """
+    source = HARNESS / (harness + ".cc")
+    seeds = HARNESS / ("seeds" + harness[len("fuzz") :])
+    corpus = WORK / ("corpus" + harness[len("fuzz") :])
     corpus.mkdir(parents=True, exist_ok=True)
+    package = genode.OBJECTS[object_file][0]
 
     env = {"RUSTFLAGS": COVERAGE, "CARGO_PROFILE_RELEASE_LTO": "false"}
-    command = ["cargo", "build", "--release", "--locked", "--package", "boundary"]
+    command = ["cargo", "build", "--release", "--locked", "--package", package]
     command += ["--target", genode.RUST_TARGET, "--target-dir", WORK / "instrumented"]
     genode.run(command, env=env)
-    library = WORK / "instrumented" / genode.RUST_TARGET / "release" / "libboundary.a"
-    genode.run(CXX + [HARNESS / "fuzz.cc", library, "-o", WORK / "fuzz"])
+    folder = WORK / "instrumented" / genode.RUST_TARGET / "release"
+    library = folder / genode.library(package)
+    genode.run(CXX + [source, library, "-o", WORK / harness])
 
-    command = [WORK / "fuzz", "-max_len=420", "-timeout=10", "-print_final_stats=1"]
-    command += ["-artifact_prefix={}/".format(results)]
+    command = [WORK / harness, "-max_len={}".format(most), "-timeout=10"]
+    command += ["-print_final_stats=1", "-artifact_prefix={}/".format(results)]
     output = genode.run(
-        command + ["-max_total_time={}".format(SECONDS), corpus, HARNESS / "seeds"],
-        limit=SECONDS + 300,
+        command + ["-max_total_time={}".format(seconds), corpus, seeds],
+        limit=seconds + 300,
     )
-    problems = judge_fuzzing(output, 10000 * min(SECONDS, 10))
+    problems = judge_fuzzing(output, least * min(seconds, 10))
 
     # The same input once more, now with exactly what runs on Genode.
     genode.compile_logic()
-    logic = genode.LOGIC / "logic.o"
-    genode.run(CXX + [HARNESS / "fuzz.cc", logic, "-o", WORK / "fuzz-used"])
-    command[0] = WORK / "fuzz-used"
-    output_used = genode.run(command + ["-runs=0", corpus, HARNESS / "seeds"])
+    used = WORK / (harness + "-used")
+    genode.run(CXX + [source, genode.LOGIC / object_file, "-o", used])
+    command[0] = used
+    output_used = genode.run(command + ["-runs=0", corpus, seeds])
     problems += judge_fuzzing(output_used, 100)
     if problems:
         return problems, output[-2000:] + output_used[-1000:]
@@ -111,7 +119,15 @@ def steps(folder):
     """Yield (step, problems, output, hashes)."""
     for name, check in (
         ("mutations", mutants),
-        ("fuzzing, {} s".format(SECONDS), lambda: fuzz(folder)),
+        (
+            "fuzzing the logic, {} s".format(SECONDS),
+            lambda: fuzz(folder, "fuzz", "logic.o", 420, SECONDS, 10000),
+        ),
+        (
+            # Shorter, because this is not a part of the trusted core.
+            "fuzzing the text, {} s".format(SECONDS // 4),
+            lambda: fuzz(folder, "fuzz_text", "text.o", 600, SECONDS // 4, 1000),
+        ),
     ):
         try:
             problems, output = check()
