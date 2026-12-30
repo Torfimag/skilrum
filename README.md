@@ -60,14 +60,14 @@ There is nothing to use yet, only checks to run. The target is Sculpt OS
 |---|---|---|
 | `./test 1` | Formatting, warnings, tests, dependencies, rule coverage | [rustup](https://rustup.rs), `cargo-deny`, Python 3.9 |
 | `./test deep` | Changes the logic in small ways to see that a test notices, and sends random input through the boundary | As below, and `clang`, `libclang-rt-18-dev`, `cargo-mutants` |
-| `./test 2` | Test programs on Genode's own kernel in QEMU | Ubuntu 24.04 on x86-64, `qemu-system-x86`, `expect`, `libfl2`, Genode's tool chain |
+| `./test 2` | Test programs on Genode's own kernel in QEMU | Ubuntu 24.04 on x86-64, `qemu-system-x86`, `expect`, `tcl`, `libfl2`, Genode's tool chain |
 | `./test 3` | The same on a real computer | Not built. Reports failure, not success |
 
 ```bash
 cargo install cargo-deny --locked
 ./test 1
 
-sudo apt install qemu-system-x86 expect libfl2
+sudo apt install qemu-system-x86 expect tcl libfl2
 tools/install_tool_chain
 ./test 2
 ```

@@ -170,6 +170,10 @@ def check_archives():
 
 def prepare():
     """Create the build directory from the locked copy, from scratch."""
+    # Genode's run tool checks the configuration with a script in Tcl. Without Tcl it
+    # says nothing and goes on.
+    if not pathlib.Path("/usr/bin/tclsh").is_file():
+        raise Failed("tclsh is not installed, so no configuration would be checked")
     if BUILD.exists():
         shutil.rmtree(str(BUILD))
     for name, path in archives().items():
