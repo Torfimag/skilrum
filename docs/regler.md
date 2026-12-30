@@ -1,6 +1,6 @@
 # Regler
 
-*Version 2.4 · Senast ändrad 2026-12-30 · Godkänd av projektägaren. En regel ändras bara med projektägarens godkännande. Kan en regel inte uppfyllas skrivs det här, den tas inte bort i tysthet.*
+*Version 2.5 · Senast ändrad 2026-12-30 · Godkänd av projektägaren. En regel ändras bara med projektägarens godkännande. Kan en regel inte uppfyllas skrivs det här, den tas inte bort i tysthet.*
 
 *Varje test har regelns nummer i sitt namn, t.ex. `r10_…`. Kolumnen "Från" anger milstolpen då testet senast ska finnas. `./test 1` läser tabellerna nedan, så behåll deras form.*
 
@@ -64,4 +64,4 @@ Antal regler: 19
 - Bokstäver som liknar varandra i olika alfabet går inte att avslöja säkert i ett filnamn.
 - Byts filen efter att listan visats men innan kopian är klar kan fel innehåll följa med. Skyddet är att ingen annan kan skriva i mappen (R6). Att hålla filen öppen skyddar inte, eftersom Genodes filserver följer namnet och inte filen (provat 2026-12-29).
 - Visaren kan skapa falska rader i loggen genom etiketten den väljer. Antalet nekade försök kan därför bli för högt, men inte för lågt.
-- R19 bygger på en inställning i Genodes fönsterhanterare som inte är prövad än. Går den inte att använda blir R19 en känd begränsning.
+- R19 bygger på en inställning i Genodes skärmserver. Den är prövad (2026-12-30), men samma inställning stänger även av klick och mushjul för visaren. Användaren bläddrar därför genom att peka med muspekaren på fönstrets över- eller underkant.
