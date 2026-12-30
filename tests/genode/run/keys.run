@@ -13,10 +13,17 @@ set listener "
     + service Timer | + parent | label: viewer[own viewer]"
 
 set typed [given TYPED]
-set quarter [expr {[string length $typed]/4}]
+set len [string length $typed]
+set half [expr {$len / 2}]
+# Four parts that together make up the whole text, so nothing is dropped for a length
+# that is not a multiple of four (or shorter than four). Parts 0-1 are the first half,
+# typed before the window has focus; parts 2-3 the second half, typed with the button
+# held and after the click. The judge compares the keys that arrive against this same
+# half ($typed from its middle), so the split must meet in the middle.
+set bound [list 0 [expr {$half / 2}] $half [expr {$half + ($len - $half) / 2}] $len]
 proc part { n } {
-	upvar quarter q typed t
-	return [string range $t [expr {$n*$q}] [expr {($n + 1)*$q - 1}]] }
+	upvar bound b typed t
+	return [string range $t [lindex $b $n] [expr {[lindex $b [expr {$n + 1}]] - 1}]] }
 
 # The four parts are typed before the pointer is there, when it is, with the button
 # held down on the window, and after a click in it.

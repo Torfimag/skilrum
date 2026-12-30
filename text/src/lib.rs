@@ -176,6 +176,13 @@ impl Piece {
 /// Genode's font has a picture for every one of these, which `./test 2` checks. The
 /// list is longer than the one for file names in `logic`, where a character is left
 /// out if it can be mistaken for another. Here it is enough that it can be seen.
+///
+/// A backslash is shown as itself, not as a code, even though that makes the display
+/// not reversible: a file that literally holds the five characters `\x{FF}` then looks
+/// the same as a single byte 0xFF shown as a code. This is a deliberate choice
+/// (2026-12-31): escaping every backslash would make ordinary text and paths (e.g.
+/// Windows paths) noisier, and nothing can be hidden by the ambiguity, since a real
+/// control character or odd byte is still shown as a visible code either way.
 fn is_plain(c: char) -> bool {
     matches!(c, ' '..='~' | '¡'..='ÿ' | '–' | '—' | '‘' | '’' | '“' | '”' | '„' | '•' | '…' | '€')
         && c != '\u{AD}'
