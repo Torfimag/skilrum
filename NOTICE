@@ -9,13 +9,21 @@ Third-party material in this repository
 third_party/genode/
     Parts of the Genode OS Framework, copyright Genode Labs GmbH and others.
     GNU Affero General Public License version 3 with a linking exception, see
-    third_party/genode/tree/LICENSE. The source of the kernel and init is in
-    third_party/genode/archives/genodelabs/src/.
+    third_party/genode/tree/LICENSE. The source of the kernel, init and the
+    parts that make a window is in third_party/genode/archives/genodelabs/src/.
+
+third_party/genode/archives/genodelabs/bin/x86_64/{libc,libpng,zlib}/
+    Genode's build of the C library from FreeBSD, libpng and zlib. Used by the
+    programs from Genode that draw a window and read fonts. The licences are with
+    the source, which is published at the same place as the binaries:
+    https://depot.genode.org/genodelabs/src/libc/2026-12-10.tar.xz
+    https://depot.genode.org/genodelabs/src/libpng/2026-12-08.tar.xz
+    https://depot.genode.org/genodelabs/src/zlib/2026-11-14.tar.xz
 
 third_party/genode/archives/genodelabs/raw/ttf-bitstream-vera-minimal/
     The fonts Bitstream Vera Sans and Bitstream Vera Sans Mono, copyright 2003
     Bitstream, Inc. Under the Bitstream Vera licence, which is in the archive.
-    Used only to check which characters they have.
+    Shown in the windows of our programs.
 
 third_party/genode/tree/tool/boot/bender
     Boot helper from the morbo project, a program of its own under the GPL. The
