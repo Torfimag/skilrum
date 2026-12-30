@@ -32,8 +32,9 @@ Here now:
   Rust with `unsafe`.
 - `tests/boundary/` — random input through that boundary.
 - `tools/` — the conductor, which builds, starts QEMU and judges.
-- `docs/` — the 19 rules (`regler.md`) and what each program may reach
-  (`rattighetskarta.md`), both in Swedish, the log and decision records.
+- `docs/` — the 19 rules (`regler.md`), what each program may reach
+  (`rattighetskarta.md`) and how it may use it (`kontrakt.md`), all in
+  Swedish, the log and decision records.
 - `third_party/genode/` — a locked copy of what we need from Genode.
 - `genode-derived/` — for code derived from Genode's source; see the
   licence note below. Empty.
