@@ -1,9 +1,13 @@
 /*
  * Does what the Rust logic decides, and nothing else.
  *
- * It checks that an order to copy or to lend fits what it has done so far. Such a check
- * can only say no, and it never gives anyone a right. If an order does not fit, something
- * is wrong with the logic or with this program, and then it stops.
+ * It checks that an order fits what it has done so far. Only an order to free is always
+ * obeyed. Such a check can only say no, and it never gives anyone a right. If an order does
+ * not fit, something is wrong with the logic or with this program, and then it stops.
+ *
+ * Whatever goes wrong is one of two kinds. Either there is no copy, and then the viewer is
+ * refused and the next one is treated as usual: see '_make_copy'. Or something can no
+ * longer be trusted: see '_stop'. docs/manual/broker.md has the whole list.
  */
 
 #ifndef _SHELL_H_
@@ -22,6 +26,7 @@
 namespace Broker {
 
 	struct Viewer;
+	struct Clock;
 	struct Shell;
 }
 
@@ -39,6 +44,43 @@ struct Broker::Viewer : Noncopyable
 
 	Viewer(Viewers &viewers, unsigned number)
 	: number(number), _element(viewers, *this) { }
+};
+
+
+/*
+ * Rings once, never before the time that was set last. The one in Genode can do that: when
+ * it is set again, an old ring may already be waiting for its turn.
+ */
+struct Broker::Clock : Noncopyable
+{
+	Timer::Connection &_timer;
+	Shell             &_shell;
+
+	void (Shell::* const _ring)();
+
+	uint64_t _due_ms = 0;
+
+	void _handle(Duration)
+	{
+		uint64_t const now_ms = _timer.elapsed_ms();
+
+		if (now_ms < _due_ms)
+			_timeout.schedule(Microseconds { (_due_ms - now_ms)*1000 });
+		else
+			(_shell.*_ring)();
+	}
+
+	Timer::One_shot_timeout<Clock> _timeout { _timer, *this, &Clock::_handle };
+
+	Clock(Timer::Connection &timer, Shell &shell, void (Shell::*ring)())
+	: _timer(timer), _shell(shell), _ring(ring) { }
+
+	/* 'ms' must be so short that it can be counted in microseconds */
+	void set(uint64_t const ms)
+	{
+		_due_ms = _timer.elapsed_ms() + ms;
+		_timeout.schedule(Microseconds { ms*1000 });
+	}
 };
 
 
@@ -61,9 +103,9 @@ struct Broker::Shell : Noncopyable
 
 	Viewer::Viewers viewers { };
 
-	void _handle_time_up(Duration) { event(Logic::Event::TIME_UP, _notified); }
+	void _handle_time_up() { event(Logic::Event::TIME_UP, _notified); }
 
-	Timer::One_shot_timeout<Shell> _time_up { _timer, *this, &Shell::_handle_time_up };
+	Clock _time_up { _timer, *this, &Shell::_handle_time_up };
 
 	/*
 	 * The user, until there is a file picker (P3.1). It says yes to every request at
@@ -71,14 +113,22 @@ struct Broker::Shell : Noncopyable
 	 */
 	uint64_t const _take_back_after_ms;
 
-	void _handle_take_back(Duration) { event(Logic::Event::TAKE_BACK, _shown); }
+	static constexpr uint64_t MAX_TAKE_BACK_MS = 24*60*60*1000;
 
-	Timer::One_shot_timeout<Shell> _take_back { _timer, *this, &Shell::_handle_take_back };
+	void _handle_take_back() { event(Logic::Event::TAKE_BACK, _shown); }
+
+	Clock _take_back { _timer, *this, &Shell::_handle_take_back };
 
 	Shell(Folder &folder, Copy &copy, Timer::Connection &timer, uint64_t take_back_after_ms)
 	:
 		_folder(folder), _copy(copy), _timer(timer), _take_back_after_ms(take_back_after_ms)
-	{ }
+	{
+		if (_take_back_after_ms > MAX_TAKE_BACK_MS)
+			_stop("the time in the config is too long");
+	}
+
+	static bool _same(Logic::Id const a, Logic::Id const b) {
+		return a.viewer == b.viewer && a.request == b.request; }
 
 	/* the log never says what a file is called or what is in it (docs/kontrakt.md) */
 	static void _log(Logic::Id const id, auto &&... what) {
@@ -144,9 +194,11 @@ struct Broker::Shell : Noncopyable
 
 		/* the logic has said that the size is at most a megabyte, so 32 bits are enough */
 		bool const whole = _copy.make(uint32_t(file.size), [&] (char *to) {
-			Folder::Read const result = _folder.read(to, file.size);
+			Folder::Read const result = _folder.read(to, file);
 			if (result == Folder::Read::NO_ANSWER)
 				_stop("the file server does not answer");
+			if (result == Folder::Read::OTHER_ANSWER)
+				_stop("the file server gave another answer");
 			return result == Folder::Read::DONE; });
 
 		return whole ? nullptr : "could not be read";
@@ -185,15 +237,14 @@ struct Broker::Shell : Noncopyable
 		}
 
 		case Action::LEND:
-			if (!_copy.exists() || _copied.viewer  != id.viewer
-			                    || _copied.request != id.request)
+			if (!_copy.exists() || !_same(_copied, id))
 				_stop("told to lend what was not copied for this viewer");
 
 			_lent = _shown = id;
 			_log(id, "lent");
 
 			if (_take_back_after_ms)
-				_take_back.schedule(Microseconds { _take_back_after_ms*1000 });
+				_take_back.set(_take_back_after_ms);
 			break;
 
 		case Action::REFUSE:
@@ -201,22 +252,26 @@ struct Broker::Shell : Noncopyable
 			break;
 
 		case Action::NOTIFY:
+			if (!_same(_lent, id))
+				_stop("told to take back what is not lent");
+
 			viewers.for_each([&] (Viewer const &viewer) {
 				if (viewer.number == id.viewer && viewer.sigh.valid())
 					Signal_transmitter(viewer.sigh).submit(); });
 
 			/*
-			 * This replaces a time that was set before. An old one that rings anyway is
-			 * about an old request, which the logic ignores. Do not discard it when the
-			 * copy is freed: that may be done by the clock itself, which then waits for
-			 * itself for ever.
+			 * This replaces a time that was set before. Do not discard it when the copy is
+			 * freed: that may be done by the clock itself, which then waits for itself for
+			 * ever. If it rings after that, it is about an old request, which the logic
+			 * ignores.
 			 */
 			_notified    = id;
 			_notified_at = _timer.elapsed_ms();
-			_time_up.schedule(Microseconds { Logic::logic_time_to_let_go_ms()*1000ull });
+			_time_up.set(Logic::logic_time_to_let_go_ms());
 			_log(id, "taken back");
 			break;
 
+		/* always obeyed, whoever it is about. It can only take something away */
 		case Action::FREE:
 			/* the session is still there but leads to nothing */
 			_lent = _copied = { };
@@ -229,11 +284,16 @@ struct Broker::Shell : Noncopyable
 			break;
 
 		case Action::SHOW_REMOVED:
+			if (_copy.exists())
+				_stop("told that the file is gone while there is a copy");
 			_shown = { };
 			break;
 
 		case Action::NOTHING:
 			break;
+
+		default:
+			_stop("told something unknown");
 		}
 	}
 };

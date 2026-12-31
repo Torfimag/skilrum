@@ -12,6 +12,9 @@
  *         lie="silent"   never answers when something is to be read
  *         lie="stingy"   wants more memory from the broker before it opens the file
  *         lie="gone"     the file is not there when it is opened
+ *         lie="twice"    gives every answer two times
+ *         lie="changes"  the file is changed while it is read
+ *         lie="slow"     does not lie, but takes a while to read, every time
  *         lie="late"     does not lie, but is not there until after a while
  *
  * It writes how many files and folders are open every time one is closed. The broker must
@@ -50,7 +53,7 @@ struct Liar::File : Noncopyable
 
 	Text   const text;
 	Lie    const lie;
-	bool         lies = lie != "late";   /* until the file has been opened once */
+	bool         lies = lie != "late" && lie != "slow";   /* until it has been opened once */
 	size_t const size = (text.length() - 1)*TIMES;
 
 	File(Node const &config)
@@ -70,6 +73,9 @@ struct Liar::Session_component : File_system::Session_rpc_object
 
 	bool     _lies = false;   /* about the file that is open now */
 	unsigned _open = 0;
+	uint64_t _changed_ms = 1000;
+
+	Timer::Connection _timer;
 
 	void _handle_packets()
 	{
@@ -79,6 +85,12 @@ struct Liar::Session_component : File_system::Session_rpc_object
 
 			if (_lies && _file.lie == "silent")
 				continue;
+
+			if (_file.lie == "slow")
+				_timer.msleep(200);
+
+			if (_lies && _file.lie == "changes")
+				_changed_ms++;
 
 			size_t end = _file.size;
 			if (_lies && _file.lie == "short") end -= 1;
@@ -96,6 +108,8 @@ struct Liar::Session_component : File_system::Session_rpc_object
 			p.length(length);
 			p.succeeded(!(_lies && _file.lie == "fails"));
 			tx_sink()->acknowledge_packet(p);
+			if (_lies && _file.lie == "twice")
+				tx_sink()->acknowledge_packet(p);
 		}
 	}
 
@@ -103,7 +117,7 @@ struct Liar::Session_component : File_system::Session_rpc_object
 
 	Session_component(Env &env, Dataspace_capability memory, File &file)
 	:
-		Session_rpc_object(memory, env.rm(), env.ep().rpc_ep()), _file(file),
+		Session_rpc_object(memory, env.rm(), env.ep().rpc_ep()), _file(file), _timer(env),
 		_packets(env.ep(), *this, &Session_component::_handle_packets)
 	{
 		_tx.sigh_packet_avail(_packets);
@@ -134,7 +148,7 @@ struct Liar::Session_component : File_system::Session_rpc_object
 
 	File_system::Status status(File_system::Node_handle) override {
 		return { .size = _file.size, .type = File_system::Node_type::CONTINUOUS_FILE,
-		         .rwx = { true, false, false }, .modification_time = { } }; }
+		         .rwx = { true, false, false }, .modification_time = { _changed_ms } }; }
 
 	/* the broker never uses these */
 	File_system::Symlink_handle symlink(File_system::Dir_handle, File_system::Name const &,

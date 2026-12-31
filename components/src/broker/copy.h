@@ -79,12 +79,12 @@ struct Broker::Copy : Noncopyable
 
 		/*
 		 * From now on the memory can only be attached for reading, whoever does it, and
-		 * that cannot be undone.
+		 * that cannot be undone. Genode does not say if it went well. It cannot fail for
+		 * memory that this program has got itself, and there is a test that writes to it.
 		 */
-		_memory.with_result(
-			[&] (Ram::Allocation const &memory) { _env.ram().seal(memory.cap); },
-			[&] (Ram::Error)                    { });
-		return true;
+		return _memory.convert<bool>(
+			[&] (Ram::Allocation const &memory) { _env.ram().seal(memory.cap); return true; },
+			[&] (Ram::Error)                    { return false; });
 	}
 
 	/*

@@ -38,10 +38,21 @@ struct Broker::Folder : Noncopyable
 	/* how long the file server may take to read a part. Usually it takes a millisecond */
 	static constexpr uint64_t PATIENCE_MS = 1000;
 
-	enum class Read { DONE, FAILED, NO_ANSWER };
+	/*
+	 * After FAILED the next file can be read as usual. The others mean that the file server
+	 * does not work. Then nothing more can be read, because an answer may still come.
+	 */
+	enum class Read { DONE, FAILED, NO_ANSWER, OTHER_ANSWER };
 
 	/* what the file server says about the file. All is zero if it is not there */
-	struct Found { bool exists, ordinary; Fs::file_size_t size; };
+	struct Found
+	{
+		bool exists, ordinary; Fs::file_size_t size; uint64_t changed_ms;
+
+		bool operator == (Found const &other) const {
+			return exists == other.exists && ordinary   == other.ordinary
+			    && size   == other.size   && changed_ms == other.changed_ms; }
+	};
 
 	/*
 	 * The calls that open something are the ones in 'Session_client'. Those in
@@ -63,9 +74,12 @@ struct Broker::Folder : Noncopyable
 	Fs::Session::Tx::Source::Alloc_packet_result const _shared {
 		_fs.tx()->alloc_packet_attempt(PART) };
 
-	void _handle_answer() { }   /* it is enough that the program wakes up */
+	/* it is enough that the program wakes up */
+	void _handle_answer()           { }
+	void _handle_too_late(Duration) { }
 
-	Io_signal_handler<Folder> _answer { _env.ep(), *this, &Folder::_handle_answer };
+	Io_signal_handler<Folder>          _answer   { _env.ep(), *this, &Folder::_handle_answer };
+	Timer::One_shot_io_timeout<Folder> _too_late { _timer, *this, &Folder::_handle_too_late };
 
 	/* closes what was opened, whatever happens in between */
 	struct Opened : Noncopyable
@@ -86,11 +100,17 @@ struct Broker::Folder : Noncopyable
 		try {
 			Fs::Node_handle const node = _fs.Client::node(PATH);
 			Opened          const opened { _fs, node };
-			Fs::Status      const status = _fs.status(node);
-
-			return { true, status.type == Fs::Node_type::CONTINUOUS_FILE, status.size };
+			return _look_at(node);
 		}
 		catch (...) { return { }; }
+	}
+
+	Found _look_at(Fs::Node_handle const node)
+	{
+		Fs::Status const status = _fs.status(node);
+
+		return { true, status.type == Fs::Node_type::CONTINUOUS_FILE, status.size,
+		         status.modification_time.ms_since_1970 };
 	}
 
 	/*
@@ -109,28 +129,38 @@ struct Broker::Folder : Noncopyable
 			return Read::FAILED;
 
 		/*
-		 * The wait below ends every time anything happens, and at the latest when 'init'
-		 * asks if this program is alive. It is answered from in there.
+		 * The wait below ends every time anything happens, and when the time is up. 'init'
+		 * is answered from in there when it asks if this program is alive.
 		 */
 		uint64_t const start = _timer.elapsed_ms();
 		while (!tx.ack_avail()) {
-			if (_timer.elapsed_ms() - start > PATIENCE_MS)
+			uint64_t const waited = _timer.elapsed_ms() - start;
+			if (waited >= PATIENCE_MS)
 				return Read::NO_ANSWER;
+			_too_late.schedule(Microseconds { (PATIENCE_MS - waited)*1000 });
 			_env.ep().wait_and_dispatch_one_io_signal();
 		}
 
+		/* the memory is not given back, because the same is used every time */
 		Packet const answer = tx.get_acked_packet();
+		if (answer.handle() != file || answer.position() != at)
+			return Read::OTHER_ANSWER;
+
 		length = answer.length();
 		return answer.succeeded() && length <= most ? Read::DONE : Read::FAILED;
 	}
 
 	/*
-	 * Read the whole file to 'to', which has room for 'size' bytes. It fails if the file
-	 * is shorter or longer than that. After NO_ANSWER nothing more can be read, because the
-	 * answer may still come.
+	 * Read the whole file to 'to', which has room for 'found.size' bytes. It fails if the
+	 * file is shorter or longer than that, or is not as it was when it was found.
+	 *
+	 * That it is looked at through the open file does not help against somebody who changes
+	 * the folder: the file server goes by the name, also for an open file. What helps is that
+	 * nobody else may write there (rule R6). This is to notice if that is not so.
 	 */
-	Read read(char *to, size_t const size)
+	Read read(char *to, Found const &found)
 	{
+		size_t const size = found.size;
 		try {
 			Fs::Dir_handle  const dir  = _fs.Client::dir("/", false);
 			Opened          const dir_opened  { _fs, dir };
@@ -155,10 +185,11 @@ struct Broker::Folder : Noncopyable
 			}
 
 			Read const result = _read_part(file, size, 1, length);
-			if (result == Read::DONE && length != 0)
-				return Read::FAILED;       /* the file is longer */
+			if (result != Read::DONE)
+				return result;
 
-			return result;
+			/* 'length' is not 0 if the file is longer */
+			return length == 0 && _look_at(file) == found ? Read::DONE : Read::FAILED;
 		}
 		catch (...) { return Read::FAILED; }
 	}

@@ -7,6 +7,7 @@
  * everything that is written, and at what the broker and the kernel say.
  *
  * Config: way="asks"     asks for a file, says what it got, leaves, and asks once more
+ *         way="times"    the same, and says how long it had the second file
  *         way="reaches"  tries to get at the other files, past the broker
  *         way="crowds"   opens more and more sessions, without leaving the first
  *         way="writes"   tries to change its copy
@@ -125,6 +126,22 @@ struct Rogue::Main
 		_ask();
 		_loans[0].destruct();
 		_ask();
+	}
+
+	uint64_t _got_at = 0;
+
+	void _handle_taken_back() {
+		log("taken back after ", _timer.elapsed_ms() - _got_at, " ms"); }
+
+	Signal_handler<Main> _taken_back { _env.ep(), *this, &Main::_handle_taken_back };
+
+	void _times()
+	{
+		_ask();
+		_loans[0].destruct();
+		_ask();
+		_got_at = _timer.elapsed_ms();
+		Rom_session_client(static_cap_cast<Rom_session>(_loans[0]->cap)).sigh(_taken_back);
 	}
 
 	void _reaches()
@@ -310,6 +327,7 @@ struct Rogue::Main
 	{
 		log("ready");
 		if      (_way == "asks")    _asks();
+		else if (_way == "times")   _times();
 		else if (_way == "reaches") _reaches();
 		else if (_way == "crowds")  _crowds();
 		else if (_way == "writes")  _writes();

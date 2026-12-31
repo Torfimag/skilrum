@@ -42,7 +42,7 @@ set folder_service "
 
 # the broker, as docs/rattighetskarta.md says, or a program that has taken its place
 proc file_broker { {binary broker} } { return "
-+ start broker | caps: [given BROKER_CAPS] | ram: [given BROKER_RAM][watched 2]
++ start broker | caps: [given BROKER_CAPS] | ram: [given BROKER_RAM][expr {[given BROKER_WATCHED] == "yes" ? [watched 2] : ""}]
   + binary $binary
   + provides | + service ROM
   + config | take_back_after_ms: [given TAKE_BACK]

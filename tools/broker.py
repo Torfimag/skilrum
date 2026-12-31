@@ -225,6 +225,92 @@ def judge_silent(lines, values):
     return problems + judge_lent(kernel + after, values)
 
 
+NO_ANSWER = "Error: stopped: the file server does not answer"
+OTHER_ANSWER = "Error: stopped: the file server gave another answer"
+TOO_LONG = "Error: stopped: the time in the config is too long"
+
+
+def lent_again(lines, stop):
+    """Say if the broker has stopped for this reason, and then lent a file once more."""
+    stopped = said(lines, BROKER, stop)
+    return bool(stopped) and bool(said(lines[stopped[0] :], BROKER, loan(1, 1, "lent")))
+
+
+def taken_back(lines):
+    """Say if the viewer has been told that its file is taken back."""
+    return any(l.sender == VIEWER and l.text.startswith("taken back after") for l in lines)
+
+
+def judge_twice(lines, values):
+    """Judge a file server that gives an answer that nobody asked for. Nothing that it says
+    after that can be trusted, so the broker must stop, and is then started again."""
+    problems = common(lines, values)
+    stopped = said(lines, BROKER, OTHER_ANSWER)
+    if len(stopped) != 1:
+        return problems + ["the broker did not stop at an answer to something else"]
+    before = lines[: stopped[0]]
+    if any(l.sender == BROKER and l.text.endswith(": lent") for l in before):
+        problems.append("the broker lent a file that it had not read")
+    # From then on everything must be as if it was the first time.
+    kernel = [l for l in before if l[:2] == ("", KERNEL)]
+    return problems + judge_lent(kernel + lines[stopped[0] :], values)
+
+
+def judge_alone(lines, values):
+    """Judge a broker that nothing else wakes up. It must see the time itself."""
+    problems = common(lines, values)
+    if len(said(lines, BROKER, NO_ANSWER)) != 1:
+        problems.append("the broker did not stop when nobody answered")
+    return problems
+
+
+def judge_times(lines, values):
+    """Judge how long the second viewer has the file, when the clock of the first loan
+    rings while the file is copied for the second."""
+    problems, lines = begin(lines, values)
+    times = [
+        int(l.text.split()[3])
+        for l in lines
+        if l.sender == VIEWER and l.text.startswith("taken back after")
+    ]
+    if len(times) != 1:
+        return problems + ["the file was taken back {} times".format(len(times))]
+    if times[0] < int(values["TAKE_BACK"]) - 20:
+        problems.append("taken back after {} ms, by the clock of the loan before".format(*times))
+    return problems + expect(
+        lines,
+        (BROKER, loan(1, 1, "lent")),
+        (BROKER, loan(1, 1, "freed")),
+        (BROKER, loan(2, 2, "lent")),
+        (BROKER, loan(2, 2, "taken back")),
+    )
+
+
+def judge_misled(lines, values):
+    """Judge a broker with a logic that says something wrong while a file is lent. It must
+    stop, and then be as good as before when it is started again."""
+    problems = common(lines, values)
+    stopped = said(lines, BROKER, values["STOP"])
+    if not stopped:
+        return problems + ["the broker did as it was told"]
+    before = [l.text for l in lines[: stopped[0]] if l.sender == BROKER]
+    if loan(2, 2, "lent") not in before:
+        problems.append("no file was lent, so nothing is tested")
+    if any("taken back" in text or "freed after" in text for text in before):
+        problems.append("the broker began to do as it was told")
+    if not lent_again(lines, values["STOP"]):
+        problems.append("the broker did not come back")
+    return problems
+
+
+def judge_too_long(lines, values):
+    """Judge a time that is longer than what the program can count to."""
+    problems = common(lines, values)
+    if not said(lines, BROKER, TOO_LONG):
+        problems.append("the broker did not notice that the time is too long")
+    return problems
+
+
 # What each program is allowed to reach. The twin can read the folder.
 REACHES = {"no": {"file"}, "yes": {"file", "File_system"}}
 REACH_ATTEMPTS = REACHES["yes"] | {
@@ -510,7 +596,7 @@ def scenario(way="asks", file=None, others=None, **named):
     values = {"WAY": way, "THREADS": "0", "TEXT": text, "SECRET": secret, "FILE": file}
     values.update({"LOCKED": "yes", "WATCHED": "yes", "FILES": "no", "NEXT": "no"})
     values.update({"LIE": "", "TAKE_BACK": "0", "CORES": "1", "FOCUS": "none", "OPEN": "no"})
-    values["HELPER"] = "no"
+    values.update({"HELPER": "no", "BROKER": "broker", "BROKER_WATCHED": "yes"})
     values.update(window.limits(rights_map, "broker"))
     values.update(window.limits(rights_map, "viewer"))
     if not named.get("LIE"):
@@ -581,9 +667,57 @@ def scenarios():
         ),
         *(
             ("file server: " + what, "broker", lie(what), viewer_done, judge_liar)
-            for what in ("short", "long", "fails", "too much", "stingy", "gone")
+            for what in ("short", "long", "fails", "too much", "stingy", "gone", "changes")
         ),
         ("file server: silent", "broker", lie("silent"), viewer_done, judge_silent),
+        ("file server: twice", "broker", lie("twice"), viewer_done, judge_twice),
+        (
+            "file server: silent, and nobody asks if the broker is alive",
+            "broker",
+            {**lie("silent"), "BROKER_WATCHED": "no"},
+            says(BROKER, NO_ANSWER),
+            judge_alone,
+        ),
+        (
+            "clock of an old loan rings while the next file is copied",
+            "broker",
+            {**lie("slow"), "WAY": "times", "TAKE_BACK": "300"},
+            taken_back,
+            judge_times,
+        ),
+        *(
+            (
+                "broker is told by the logic " + what,
+                "broker",
+                scenario("times", BROKER="test-misled_" + name, TAKE_BACK="300", STOP=stop),
+                lambda lines, stop=stop: lent_again(lines, stop),
+                judge_misled,
+            )
+            for name, what, stop in (
+                (
+                    "another",
+                    "to take back from another viewer",
+                    "Error: stopped: told to take back what is not lent",
+                ),
+                (
+                    "early",
+                    "that the file is gone, when it is not",
+                    "Error: stopped: told that the file is gone while there is a copy",
+                ),
+                (
+                    "unknown",
+                    "something that does not exist",
+                    "Error: stopped: told something unknown",
+                ),
+            )
+        ),
+        (
+            "broker with a time that is too long",
+            "broker",
+            scenario("times", TAKE_BACK="18446744073709552"),
+            says(BROKER, TOO_LONG, "ready"),
+            judge_too_long,
+        ),
         ("file server: late", "broker", lie("late"), viewer_done, judge_late),
         *(
             (name, "broker", scenario("reaches", **named), viewer_done, judge_reaches)

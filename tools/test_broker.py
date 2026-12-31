@@ -185,6 +185,83 @@ class Liar(Judge):
         )
 
 
+class Twice(Judge):
+    def test_an_answer_too_many_that_is_believed_is_red(self):
+        text = (
+            "K " + KERNEL + "\nV ready\nB ready\nB viewer 1, request 1: asked\n"
+            "B " + broker.OTHER_ANSWER + "\n" + Lent.whole.replace("K " + KERNEL, "")
+        )
+        self.red(
+            broker.judge_twice,
+            text,
+            values(),
+            ("B " + broker.OTHER_ANSWER, "B viewer 1, request 1: refused"),
+            ("B " + broker.OTHER_ANSWER, "B viewer 1, request 1: lent\nB " + broker.OTHER_ANSWER),
+            ("B viewer 2, request 2: lent", "B viewer 2, request 2: refused"),
+            (GOT, "V got nothing\n"),
+        )
+
+
+class Alone(Judge):
+    def test_a_broker_that_needs_to_be_woken_is_red(self):
+        self.red(
+            broker.judge_alone,
+            START + "B viewer 1, request 1: asked\nB " + broker.NO_ANSWER + "\n",
+            values(),
+            (broker.NO_ANSWER, "still waiting"),
+        )
+
+
+class Times(Judge):
+    text = (
+        START + LENT.format(1) + GOT + FREED.format(1) + LENT.format(2) + GOT + "V done\n"
+        "B viewer 2, request 2: taken back\nV taken back after 301 ms\n"
+    )
+
+    def test_the_clock_of_another_loan_is_red(self):
+        self.red(
+            broker.judge_times,
+            self.text,
+            values(TAKE_BACK="300"),
+            ("after 301 ms", "after 2 ms"),
+            ("V taken back after 301 ms", "V waits"),
+            ("B viewer 2, request 2: taken back", "B viewer 1, request 1: taken back"),
+            (FREED.format(1), ""),
+        )
+
+    def test_it_is_seen_when_the_viewer_has_been_told(self):
+        self.assertTrue(broker.taken_back(log(self.text)))
+        self.assertFalse(broker.taken_back(log(self.text.replace("V taken", "B taken"))))
+
+
+class Misled(Judge):
+    def test_a_broker_that_does_as_it_is_told_is_red(self):
+        stop = "Error: stopped: told something unknown"
+        first = START + LENT.format(1) + FREED.format(1) + LENT.format(2)
+        text = first + "B " + stop + "\nB ready" + LENT.format(1)
+        self.red(
+            broker.judge_misled,
+            text,
+            values(STOP=stop),
+            ("B " + stop, "B viewer 2, request 2: taken back"),
+            ("B " + stop, "B viewer 3, request 2: taken back\nB " + stop),
+            ("B viewer 2, request 2: lent", "B viewer 2, request 2: refused"),
+            ("B ready" + LENT.format(1), "V waits"),
+        )
+        self.assertTrue(broker.lent_again(log(text), stop))
+        self.assertFalse(broker.lent_again(log(first), stop))
+
+
+class TooLong(Judge):
+    def test_a_time_that_is_not_noticed_is_red(self):
+        self.red(
+            broker.judge_too_long,
+            "K " + KERNEL + "\nV ready\nB " + broker.TOO_LONG + "\n",
+            values(),
+            ("B " + broker.TOO_LONG, "B ready"),
+        )
+
+
 class Reaches(Judge):
     def text(self, granted):
         text = START

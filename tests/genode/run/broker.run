@@ -59,7 +59,7 @@ if {[given HELPER] == "yes"} {
     + service CPU | label: view | + parent
     + service LOG | label: view | + parent" }
 
-set programs "[file_broker]$viewer"
+set programs "[file_broker [given BROKER]]$viewer"
 if {[given NEXT] == "yes"} {
 	lappend names next
 	append programs [rogue next waits "" ""] }
@@ -74,5 +74,5 @@ if {[given LIE] == ""} {
 	set folder [liar [given LIE] [given TEXT]] }
 
 install_config "config[parent_provides][start_timer]$folder[inner $names $programs \
-	{ broker test-rogue init } $folder_service]\n-\n"
-build_boot_image { broker test-rogue test-liar }
+	[list [given BROKER] test-rogue init] $folder_service]\n-\n"
+build_boot_image [list [given BROKER] test-rogue test-liar]
