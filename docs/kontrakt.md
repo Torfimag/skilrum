@@ -1,6 +1,6 @@
 # Kontraktet för förmedlaren
 
-*Version 1.3 · Senast ändrad 2026-12-31 · Gränserna är godkända av projektägaren 2026-12-30 (BR198, BR199). Två tider i avsnitt 4 är nya i 1.3 och gäller när den är sammanslagen. Reglerna i `regler.md` går före. `rattighetskarta.md` säger vad varje program når. Det här säger hur det får användas.*
+*Version 1.3 · Senast ändrad 2026-12-31 · Gränserna är godkända av projektägaren 2026-12-30 (BR198, BR199). Två tider i avsnitt 4 är nya i 1.3 och godkända 2026-12-31. Reglerna i `regler.md` går före. `rattighetskarta.md` säger vad varje program når. Det här säger hur det får användas.*
 
 Läget för varje rad:
 - **Provat:** kört på Genodes egen kärna i QEMU, med den riktiga förmedlaren.
@@ -77,6 +77,8 @@ När tiden är ute är det **åtkomsten** som upphör. Kärnan tar bort minnet u
 | broker kraschar eller hänger sig | `inner` startar om den. viewer kan läsa i högst 0,8 s till. Inga gamla lån återkommer | Provat med `lender`. Den riktiga: krav P3.4 |
 | broker avslutar sig | Får inte ske. Då startas inte viewer om. Den slutar svara i stället | Provat med `lender` |
 | Filservern slutar svara | **broker väntar högst 1 s på varje del av filen.** Sedan tar den tillbaka allt och slutar svara, och `inner` startar om den och viewer | Provat |
+| Filservern svarar på något annat än det som frågades, eller logiken ger broker en order som inte kan stämma | Samma sak: broker tar tillbaka allt och slutar svara, och `inner` startar om den och viewer. `manual/broker.md` har hela listan | Provat |
+| Filen ändras medan den kopieras | viewer får nej. Det som jämförs är sort, storlek och ändringstid | Provat med en filserver som ljuger. Någon som skriver på riktigt: krav P3.2 |
 | Filservern är inte igång än | broker väntar. Den ber `inner` att inte fråga om den lever förrän mappen går att nå. Inget kan vara utlånat innan dess | Provat |
 | picker avslutas, kraschar eller hänger sig | Ett pågående val blir nej. En utlånad fil tas tillbaka, eftersom användaren inte längre kan se den (R18) | Krav P3.3 |
 | `inner` kraschar | **Inte löst.** Ingen startar om den, eftersom yttre init saknar klocka. Programmen får inga nya rättigheter, men omstarterna ovan slutar fungera. Vägen ut är att starta om datorn | Inte provat |

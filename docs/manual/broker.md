@@ -54,7 +54,7 @@ En fil på 1 MB tar 20–70 ms att låna ut i QEMU.
 
 | Namn | Betyder | Standard |
 |---|---|---|
-| `take_back_after_ms` | När filen tas tillbaka, räknat från att den lånades ut. 0 är aldrig. Finns bara tills filväljaren är byggd | 0 |
+| `take_back_after_ms` | När filen tas tillbaka, räknat från att den lånades ut. 0 är aldrig, och ett dygn är det längsta. Finns bara tills filväljaren är byggd | 0 |
 
 Ingen inställning kan ge en rätt. Filens namn står i programmet och inte i konfigurationen (R7).
 
@@ -78,15 +78,40 @@ Loggen innehåller aldrig filens namn eller innehåll. `N` och `M` är nummer p�
 
 ## När det går fel
 
+Allt som kan gå fel hör till en av två sorter:
+
+- **Avvisa:** inget är trasigt. Visaren får nej utan skäl (R5), ingen kopia finns kvar, och nästa begäran behandlas som vanligt.
+- **Stanna:** något går inte att lita på längre. Filen tas tillbaka och förmedlaren slutar svara. Då startar `inner` om den och visaren, och inget är utlånat. Den avslutar sig aldrig själv, för då startas inte visaren om.
+
+| Händelse | Sort | I loggen |
+|---|---|---|
+| Filen saknas, eller filservern vill inte säga vad den är | Avvisa | `it is not there` |
+| Den är en länk, en mapp eller en enhet | Avvisa | `not an ordinary file` |
+| Den är tom, eller ett rör | Avvisa | `empty` |
+| Den är över 1 MB | Avvisa | `too big` |
+| Minnet räcker inte. Kartan ger 3 MB, och 1,9 räcker för en fil på 1 MB | Avvisa | `no room` |
+| Filen går inte att öppna eller läsa, är kortare eller längre än filservern sagt, eller **ändras medan den läses** | Avvisa | `could not be read` |
+| Filservern svarar inte inom en sekund på en del av filen | **Stanna** | `the file server does not answer` |
+| Filservern svarar på något annat än det som frågades | **Stanna** | `the file server gave another answer` |
+| Logiken säger åt den att kopiera när det redan finns en kopia | **Stanna** | `told to copy while there is a copy` |
+| … att låna ut en kopia som inte gjorts för den visaren | **Stanna** | `told to lend what was not copied for this viewer` |
+| … att ta tillbaka något som inte är utlånat till den visaren | **Stanna** | `told to take back what is not lent` |
+| … att säga att filen är borta medan kopian finns kvar | **Stanna** | `told that the file is gone while there is a copy` |
+| … något som inte finns | **Stanna** | `told something unknown` |
+| Tiden i konfigurationen är längre än ett dygn | **Stanna,** redan vid starten | `the time in the config is too long` |
+
+**Order att frigöra kontrolleras inte,** utan lyds alltid. Den kan bara ta bort en rätt, och att vägra skulle vara farligare.
+
+**Förseglingen går inte att kontrollera.** Genode svarar inte om den lyckades. Den kan inte misslyckas för minne som förmedlaren själv skapat *(läst i källkoden)*, och ett test försöker skriva i en förseglad kopia.
+
+**Att filen ändras märks, men hindras inte här.** Filservern går efter namnet även när filen är öppen. Skyddet är att ingen annan får skriva i mappen (R6). Jämförelsen gäller sort, storlek och ändringstid, före och efter läsningen.
+
+Annat som händer:
+
 | Händelse | Följd |
 |---|---|
-| Filen saknas, är en länk eller är för stor | Visaren får nej. Nästa kan fråga som vanligt |
-| Minnet räcker inte | Samma sak. Kartan ger 3 MB, och 1,9 räcker för en fil på 1 MB |
-| Filservern ger för få eller för många byte, eller ett fel | Samma sak. Den halva kopian är borta |
-| Filservern slutar svara | Förmedlaren väntar högst en sekund på varje del. Sedan slutar den själv svara, och `inner` startar om den och visaren |
 | Filservern är inte igång än | Förmedlaren väntar. Så länge ber den `inner` att inte fråga om den lever, eftersom en omstart inte hjälper |
 | Visaren kraschar eller hänger sig | `inner` märker det efter drygt två sekunder. Filen tas tillbaka, och visaren startas om |
-| Logiken ger en order som inte kan stämma | Filen tas tillbaka, och förmedlaren slutar svara |
 
 ## Tester
 
@@ -95,7 +120,10 @@ Loggen innehåller aldrig filens namn eller innehåll. `N` och `M` är nummer p�
 | `logic/tests/file.rs` | Vilka filer som får lånas ut, för varje storlek upp till 3 MB |
 | *broker lends a file*, *a whole megabyte* | Kopian är exakt filen, med en kontrollsumma, och går att låna igen |
 | *broker does not lend …*, sju stycken | För stor, länk, mapp, rör, tom, saknas och för lite minne |
-| *file server: …*, åtta stycken | En filserver som ljuger, nekar, tystnar eller är sen att starta. Allt stängs, och nästa visare får filen |
+| *file server: …*, elva stycken | En filserver som ljuger, nekar, tystnar, svarar för mycket, ändrar filen under läsningen eller är sen att starta. Allt stängs, och nästa visare får filen. Tidsgränsen håller även när ingen frågar om förmedlaren lever |
+| *clock of an old loan rings while the next file is copied* | En gammal klocka tar inte nästa fil |
+| *broker is told by the logic …*, tre stycken | Den riktiga förmedlaren med en logik som ger fel order. Den stannar, startas om och lånar ut igen |
+| *broker with a time that is too long* | Den stannar redan vid starten |
 | *viewer tries to reach the other files*, med tvilling | R2: grannfilen, disken och filservern går inte att nå |
 | *viewer opens too many sessions* | Den femte får nej, och den som har filen märker inget |
 | *viewer tries to change its copy* | Kärnan stoppar den |
@@ -105,6 +133,8 @@ Loggen innehåller aldrig filens namn eller innehåll. `N` och `M` är nummer p�
 | *broker tries to change the folder and to get out*, med tvilling | R6: ett program i förmedlarens ställe kan inte skriva, och länkar leder ingenstans |
 | *broker and viewer*, *takes the file back* | Den riktiga visaren och den riktiga förmedlaren, där texten läses ur bilden av skärmen |
 
-**Bara provat med testprogrammet `lender`:** att en gammal klocka inte tar nästa fil, att en order som inte stämmer stoppas, och att visarnumren tar slut.
+**Bara provat med testprogrammet `lender`:** fel order att kopiera och låna ut, och att visarnumren tar slut.
 
-**Inte provat:** riktig dator, en avbild på en riktig disk, Sculpt, och vad som händer om den riktiga förmedlaren kraschar medan filen är utlånad (P3.4).
+**Inget test avgör:** att klockan ställs om när den ringer mindre än en millisekund för tidigt.
+
+**Inte provat:** någon som verkligen skriver i mappen medan filen läses (P3.2), riktig dator, en avbild på en riktig disk, Sculpt, och vad som händer om den riktiga förmedlaren kraschar medan filen är utlånad (P3.4).
