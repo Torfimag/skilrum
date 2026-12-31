@@ -1,0 +1,16 @@
+# The real file broker and the real document viewer together, with the folder. This is
+# everything that docs/rattighetskarta.md has for P2, and the limits are read from it.
+# STEPS is what the user does.
+
+source [file dirname [info script]]/broker.inc
+
+create_boot_directory
+install_window_parts
+install_file folder.raw [given FOLDER]
+
+set programs "[file_broker][font_server viewer_font viewer][viewer]"
+set inner [inner { broker viewer viewer_font "viewer -> view" } $programs \
+	[concat broker $font_modules $viewer_modules] $folder_service]
+
+install_config "config[parent_provides][start_timer][nitpicker][folder]$inner[desk [given STEPS]]\n-\n"
+build_boot_image { broker test-desk viewer }

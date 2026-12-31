@@ -1,0 +1,17 @@
+# A program in the place of the file broker tries to change things in the folder, and to get
+# out of it. With OPEN the file server has an empty folder in memory instead, where it may
+# write. That is the twin.
+
+source [file dirname [info script]]/broker.inc
+
+set folder [folder]
+if {[given OPEN] == "yes"} {
+	regsub {\+ rump \| [^\n]*} $folder "+ ram" folder
+	regsub {root: /} $folder "root: / | writeable: yes" folder }
+
+create_boot_directory
+install_window_parts
+install_file folder.raw [given FOLDER]
+install_config "config[parent_provides][start_timer]$folder[inner broker \
+	[file_broker test-prowler] test-prowler $folder_service]\n-\n"
+build_boot_image test-prowler

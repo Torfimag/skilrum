@@ -15,6 +15,7 @@ import select
 import subprocess
 import time
 
+import broker
 import font
 import genode
 import screen
@@ -66,7 +67,12 @@ LOGIC_ANSWERS = ["name, kind {} '{}'".format(*shown) for shown in SHOWN_NAMES]
 LOGIC_ANSWERS += [
     "event {} action {} viewer {} request {}".format(*step) for step in LOAN_STEPS
 ]
-LOGIC_ANSWERS += ["damaged, action 7", "time to let go: 500 ms", "done"]
+LOGIC_ANSWERS += ["damaged, action 7", "time to let go: 500 ms"]
+
+# (ordinary file, size, answer)
+FILES = [(1, 1, 0), (1, 1048576, 0), (1, 1048577, 3), (1, 0, 2), (0, 1, 1)]
+FILES += [(1, 1 << 32, 3), (1, (1 << 32) + 1, 3)]
+LOGIC_ANSWERS += ["file {} {} answer {}".format(*file) for file in FILES] + ["done"]
 
 
 def judge_logic(lines, _):
@@ -678,6 +684,7 @@ def scenarios():
             )
         ),
         *window.scenarios(),
+        *broker.scenarios(),
     ]
 
 

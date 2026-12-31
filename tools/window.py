@@ -29,12 +29,20 @@ MAX_FILE = 1024 * 1024
 TAKES_BACK_MS = 15000  # long enough for the first picture, also on a slow computer
 
 
-def limits(rights_map):
-    """Return the memory and the capabilities that the rights map gives the viewer."""
-    row = re.search(r"^\| viewer \| (\d+M) \| (\d+) \| Lägst \|", rights_map, re.M)
+# What the run scripts give each program besides memory: how much processor time it gets
+# when others need it, and which processors. The rights map must say the same.
+PROCESSORS = {"viewer": "Lägst | Bara den sista", "broker": "Vanlig | Alla"}
+
+
+def limits(rights_map, program):
+    """Return the memory and the capabilities that the rights map gives a program."""
+    pattern = r"^\| {} \| (\d+M) \| (\d+) \| {} \|"
+    pattern = pattern.format(program, re.escape(PROCESSORS[program]))
+    row = re.search(pattern, rights_map, re.M)
     if not row:
-        raise ValueError("cannot read the limits of the viewer in the rights map")
-    return {"VIEWER_RAM": row.group(1), "VIEWER_CAPS": row.group(2)}
+        raise ValueError("cannot read the limits of {} in the rights map".format(program))
+    name = program.upper()
+    return {name + "_RAM": row.group(1), name + "_CAPS": row.group(2)}
 
 
 # --- Decisions. No side effects, so they can be tested. ----------------------
@@ -176,7 +184,8 @@ def show(steps, file, expected=None, gives="file", takes_back=0):
     values = {"CONTENT": str(path), "LENGTH": str(len(file)), "GIVES": gives}
     values.update({"TAKES_BACK": str(takes_back), "FOCUS": "none"})
     values["STEPS"] = "".join("\n    + " + step for step in steps)
-    values.update(limits((genode.ROOT / "docs/rattighetskarta.md").read_text("utf-8")))
+    rights_map = (genode.ROOT / "docs/rattighetskarta.md").read_text("utf-8")
+    values.update(limits(rights_map, "viewer"))
     return {**values, "FILE": file, "EXPECTED": expected or {}}
 
 

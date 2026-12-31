@@ -41,12 +41,29 @@ proc font_server { name client } { return "
 
 set font_modules { vfs vfs.lib.so vfs_ttf.lib.so libc.lib.so libm.lib.so Vera.ttf VeraMono.ttf }
 
+#
+# How 'inner' guards a program. It asks ten times a second if the program is alive, and
+# starts it again when too many answers are missing. A program that waits for a session,
+# or is busy with something else, does not answer.
+#
+proc watched { skipped } { return "
+  + heartbeat | restart_after_skipped: $skipped" }
+
+#
+# The viewer gets one processor, the last one, together with everything it starts (BR203).
+# The map is larger than any computer. The kernel shrinks it to the real one, and then this
+# place is always one single processor, also where each core counts as two.
+#
+set processors "width: 64 | height: 2"
+set last_processor "
+  + affinity | xpos: 63 | ypos: 1"
+
 # The viewer. "view" is the helper that draws. It is a child of the viewer, which can
 # only hand on what is listed here.
 set viewer_modules { viewer dialog.lib.so sandbox.lib.so menu_view menu_view_style.tar vfs.lib.so libc.lib.so libm.lib.so libpng.lib.so zlib.lib.so }
 proc viewer { } { return "
 + start viewer | caps: [given VIEWER_CAPS] | ram: [given VIEWER_RAM] | priority: -1
-  + binary viewer
+  + binary viewer$::last_processor[watched 20]
   + config
   + route[modules [concat ld.lib.so $::viewer_modules]]
     + service ROM | label: file | + child broker | label: viewer
@@ -67,20 +84,24 @@ proc broker { config } { return "
     + service Timer | + parent | label: broker[own broker]" }
 
 #
-# The inner init, which gets only what the programs in it need, by name.
+# The inner init, which gets only what the programs in it need, by name. 'services' is
+# for what only some of the scripts have.
 #
-proc inner { programs text modules } {
+proc inner { programs text modules {services ""} } {
 	set named ""
 	foreach program $programs { foreach service { PD CPU LOG } { append named "
     + service $service | label: $program | + parent" } }
 	set config "config | prio_levels: 2
++ heartbeat | rate_ms: 100
++ affinity-space | $::processors
 + parent-provides
   + service ROM
   + service PD
   + service CPU
   + service LOG
   + service Timer
-  + service Gui$text"
+  + service Gui
+  + service File_system$text"
 	install_text inner.config "$config\n-\n"
 	return "
 + start inner | caps: 2000 | ram: 64M
@@ -88,7 +109,7 @@ proc inner { programs text modules } {
   + route[modules [concat ld.lib.so init $modules]]
     + service ROM | label: config | + parent | label: inner.config$named
     + service Gui | + child nitpicker
-    + service Timer | + child timer[own inner]" }
+    + service Timer | + child timer$services[own inner]" }
 
 #
 # The screen server. FOCUS is what the viewer's windows are allowed. With "none" it
