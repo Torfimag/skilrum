@@ -1,6 +1,6 @@
 # Rättighetskarta
 
-*Version 1.3 · Senast ändrad 2026-12-30 · Gäller när projektägaren har godkänt den. Hör till reglerna R1 och R17. En ändring som ger någon mer rätt kräver ett skäl i samma pull request. Regelkontrollen (P2.4) ska läsa tabellerna, så behåll deras form.*
+*Version 1.4 · Senast ändrad 2026-12-31 · Gäller när projektägaren har godkänt den. Hör till reglerna R1 och R17. En ändring som ger någon mer rätt kräver ett skäl i samma pull request. Regelkontrollen (P2.4) ska läsa tabellerna, så behåll deras form.*
 
 **Kartan svarar på en fråga: vad kan varje program nå?** Det som inte står här finns inte. Namnen är de som används i konfigurationen.
 
@@ -13,7 +13,9 @@
 
 ```
 yttre init (Genode)
-├─ kärnan, timer, nitpicker, drivrutiner, filserver     Genodes delar, se sist
+├─ kärnan, timer, nitpicker, drivrutiner                Genodes delar, se sist
+├─ disk          gör en disk av avbilden med mappen     Genodes
+├─ documents     filservern: läser filerna på den       Genodes
 └─ inner            en egen init. Startar om broker och viewer om de slutar svara
    ├─ broker        förmedlaren: når mappen, lånar ut en kopia och tar tillbaka den
    ├─ picker        filväljaren: visar namnen och tar emot användarens klick
@@ -35,7 +37,7 @@ Varje program får sina egna programfiler (`ROM`, var och en med namn), sin egen
 | viewer | File_system | font | viewer_font | Läsa typsnitt | Dialogbiblioteket | P2 |
 | viewer | Timer | viewer | timer | Klocka | Dialogbiblioteket | P2 |
 | viewer | PD, CPU, LOG | view | kärnan | Ett hjälpprogram, `menu_view` | Dialogbiblioteket | P2 |
-| broker | File_system | documents | filserver | Läsa i ett filsystem som bara är mappen | Kopiera filen | P2 |
+| broker | File_system | documents | documents | Läsa i ett filsystem som bara är mappen | Kopiera filen | P2 |
 | broker | Timer | broker | timer | Klocka | Ta tillbaka i tid | P2 |
 | picker | Picker | picker | broker | Visade namn, svara, ta tillbaka | Användarens val | P3 |
 | picker | Gui | picker | nitpicker | Eget fönster överst och mus | Får inte täckas | P3 |
@@ -54,16 +56,18 @@ Varje program får sina egna programfiler (`ROM`, var och en med namn), sin egen
 
 ## Gränser
 
-| Program | Minne | Kapabiliteter | Processor | Underlag |
-|---|---|---|---|---|
-| viewer | 12M | 400 | Lägst | Provat med 1 MB. 8M räcker nätt och jämnt, 7M inte. Kapabiliteter: 220 räcker |
-| viewer_font | 4M | 150 | Lägst | Provat |
-| broker | 6M | 150 | Vanlig | Provat med 4 kB. Sätts om i P2.3 |
-| picker | 12M | 400 | Vanlig | Uppskattat efter viewer. Sätts om i P3.1 |
-| picker_font | 4M | 150 | Vanlig | Som viewer_font |
-| inner | 64M | 2000 | Vanlig | Uppskattat. Utan filväljaren räcker 40M och 1200 |
+| Program | Minne | Kapabiliteter | Processor | Kärna | Underlag |
+|---|---|---|---|---|---|
+| viewer | 12M | 400 | Lägst | Bara den sista | Provat med 1 MB. 8M räcker nätt och jämnt, 7M inte. Kapabiliteter: 220 räcker |
+| viewer_font | 4M | 150 | Lägst | Alla | Provat |
+| broker | 3M | 120 | Vanlig | Alla | Provat med 1 MB och fyra sessioner. 1900K räcker, 1800K inte. Kapabiliteter: 80 räcker, 70 inte |
+| picker | 12M | 400 | Vanlig | Alla | Uppskattat efter viewer. Sätts om i P3.1 |
+| picker_font | 4M | 150 | Vanlig | Alla | Som viewer_font |
+| inner | 64M | 2000 | Vanlig | Alla | Uppskattat. Utan filväljaren räcker 40M och 1200 |
 
 Minne och kapabiliteter är tak. **Processorn har inget tak,** bara en ordning: ett program med *Lägst* får minst när andra behöver den. Se `kontrakt.md`.
+
+**Kärna** säger vilka processorer programmet får köra på. *Bara den sista* gäller även allt som visaren startar, och är en enda även där varje kärna räknas som två. Det är tillfälligt (BR203), se val 8.
 
 ## Vad ingen av dem får
 
@@ -93,6 +97,8 @@ Tangentbord, nätverk, urklipp, skärmbild, andras loggar, avlyssning (`TRACE`),
 6. **Mappen är ett eget filsystem,** inte en mapp i ett större (BR198). Det ligger som en avbild i en fil. En mapp i ett större filsystem är ingen säker gräns, eftersom länkar leder ut ur den *(provat)*. I ett eget finns inget utanför.
 7. **Visaren får lägst processortid** (BR199). Kärnan delar tiden per tråd, så ett program med många trådar tränger annars undan de andra *(provat)*.
 
+8. **Visaren får bara en processor, den sista** (BR203). Skälet är ett fel i Genode som inte är utrett (#6034), där datorn kan frysa när ett program har trådar på flera. Den sista är aldrig samma som förmedlarens, utom på en dator med en enda. Platsen anges i en karta med 64 kolumner och två rader, som kärnan krymper till den verkliga. **Ändra inte platsen utan att fråga projektägaren:** låset är bara provat där.
+
 ## Genodes delar som vi måste lita på
 
 | Del | Når |
@@ -100,9 +106,18 @@ Tangentbord, nätverk, urklipp, skärmbild, andras loggar, avlyssning (`TRACE`),
 | Kärnan och yttre init | Allt |
 | nitpicker | Alla fönster, all inmatning |
 | Drivrutiner för skärm, mus och tangentbord | Sin hårdvara |
-| Filservern | Filsystemet med mappen. Den håller förmedlaren till läsning |
-| `vfs_block`, som gör avbilden till en disk, och filservern under den | Avbilden med mappen. Förmedlaren når ingen av dem |
+| `documents`, filservern (`vfs` med `vfs_rump`) | Disken från `disk`, och egna minneskartor (`RM`). Den håller förmedlaren till läsning. Innehåller C-biblioteket och kod från NetBSD för ext2 |
+| `disk` (`vfs_block`), och det som avbilden ligger på | Avbilden med mappen. Förmedlaren når ingen av dem |
 | timer | Klockan |
+
+## Provat 2026-12-31 med den riktiga förmedlaren, i QEMU på Genodes egen kärna
+
+Allt är fasta test, och gränserna för minne och kapabiliteter läses ur tabellen ovan.
+
+- **Hela P2 tillsammans:** förmedlaren, visaren, typsnittsservern och mappen på en ext2-avbild. Texten läses ur bilden av skärmen.
+- **Visaren når bara filen.** Grannfilen, disken, avbilden och filservern nekas. Tvillingen har en koppling till, och kan läsa grannfilen.
+- **Förmedlaren når bara mappen.** Ett program i dess ställe kan inte skriva, skapa, byta namn eller ta bort. Länkar ut ur mappen leder ingenstans.
+- **En processor:** visaren och ett hjälpprogram i den, med två processorer och med två per kärna.
 
 ## Provat 2026-12-30, i QEMU på Genodes egen kärna
 

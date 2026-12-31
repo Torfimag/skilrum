@@ -26,8 +26,8 @@ grants nothing.
 Here now:
 
 - `test` — runs the checks, see below.
-- `components/` — our own programs for Genode. So far the document viewer,
-  which is not trusted.
+- `components/` — our own programs for Genode. So far the file broker, which
+  is trusted, and the document viewer, which is not.
 - `tests/genode/` — test programs that run on Genode's own kernel.
 - `logic/` — rules and decisions in Rust that do not need Genode.
 - `text/` — turns a file into rows for the viewer, in Rust.
@@ -39,7 +39,7 @@ Here now:
 - `docs/` — the 19 rules (`regler.md`), what each program may reach
   (`rattighetskarta.md`) and how it may use it (`kontrakt.md`), all in
   Swedish, the log and decision records.
-- `docs/manual/` — the technical manual, in Swedish. One page so far.
+- `docs/manual/` — the technical manual, in Swedish. One page per program.
 - `third_party/genode/` — a locked copy of what we need from Genode.
 - `genode-derived/` — for code derived from Genode's source; see the
   licence note below. Empty.
@@ -47,8 +47,8 @@ Here now:
 Later:
 
 - `rt/` — the only layer that knows Genode's interfaces.
-- `components/` — also the permission core: the file broker and the file
-  picker.
+- `components/` — also the file picker, the other half of the permission
+  core.
 - `poc/` — the 0.1 proof-of-concept and the "break out" challenge.
 
 ## Building
@@ -60,14 +60,14 @@ There is nothing to use yet, only checks to run. The target is Sculpt OS
 |---|---|---|
 | `./test 1` | Formatting, warnings, tests, dependencies, rule coverage | [rustup](https://rustup.rs), `cargo-deny`, Python 3.9 |
 | `./test deep` | Changes the logic in small ways to see that a test notices, and sends random input through the boundary | As below, and `clang`, `libclang-rt-18-dev`, `cargo-mutants` |
-| `./test 2` | Test programs on Genode's own kernel in QEMU | Ubuntu 24.04 on x86-64, `qemu-system-x86`, `expect`, `tcl`, `libfl2`, Genode's tool chain |
+| `./test 2` | Test programs on Genode's own kernel in QEMU | Ubuntu 24.04 on x86-64, `qemu-system-x86`, `expect`, `tcl`, `libfl2`, `e2fsprogs`, Genode's tool chain |
 | `./test 3` | The same on a real computer | Not built. Reports failure, not success |
 
 ```bash
 cargo install cargo-deny --locked
 ./test 1
 
-sudo apt install qemu-system-x86 expect tcl libfl2
+sudo apt install qemu-system-x86 expect tcl libfl2 e2fsprogs
 tools/install_tool_chain
 ./test 2
 ```
@@ -75,12 +75,14 @@ tools/install_tool_chain
 What `./test 2` shows so far. The viewer shows a file in a window, and the
 test reads the text from the picture of the screen. The viewer gets no key
 presses, lives on when the file is taken back, and copes with a refusal and
-with a file that lies about its length. The rest is shown with small test
-programs and not the real components: a program that is given one file cannot reach its
-neighbour or any other service we try, borrowed memory cannot be changed
-and cannot be read after it is taken back, and a program that lets go in
-time lives on. When to lend and take back is decided by the Rust logic.
-Each refusal has a twin with exactly that right, which must succeed.
+with a file that lies about its length. The file broker reads one file from a
+folder on a disk image and lends a copy. It refuses links, folders, empty
+files and files over one megabyte. A program in the place of the viewer cannot
+reach the other files, cannot change its copy, and loses it half a second
+after it is told to let go, whatever it does. When to lend and take back is
+decided by the Rust logic. There is no file picker yet, so the file always has
+the same name, and nothing has been tried on a real computer. Most refusals
+have a twin with exactly that right, which must succeed.
 
 ## Licence
 
