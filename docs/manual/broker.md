@@ -89,7 +89,7 @@ Allt som kan gå fel hör till en av två sorter:
 | Den är en länk, en mapp eller en enhet | Avvisa | `not an ordinary file` |
 | Den är tom, eller ett rör | Avvisa | `empty` |
 | Den är över 1 MB | Avvisa | `too big` |
-| Minnet räcker inte. Kartan ger 3 MB, och 1,9 räcker för en fil på 1 MB | Avvisa | `no room` |
+| Minnet räcker inte. Kartan ger 3 MB, och 2 räcker för en fil på 1 MB | Avvisa | `no room` |
 | Filen går inte att öppna eller läsa, är kortare eller längre än filservern sagt, eller **ändras medan den läses** | Avvisa | `could not be read` |
 | Filservern svarar inte inom en sekund på en del av filen | **Stanna** | `the file server does not answer` |
 | Filservern svarar på något annat än det som frågades | **Stanna** | `the file server gave another answer` |

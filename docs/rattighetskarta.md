@@ -60,7 +60,7 @@ Varje program får sina egna programfiler (`ROM`, var och en med namn), sin egen
 |---|---|---|---|---|---|
 | viewer | 12M | 400 | Lägst | Bara den sista | Provat med 1 MB. 8M räcker nätt och jämnt, 7M inte. Kapabiliteter: 220 räcker |
 | viewer_font | 4M | 150 | Lägst | Alla | Provat |
-| broker | 3M | 120 | Vanlig | Alla | Provat med 1 MB och fyra sessioner. 1900K räcker, 1800K inte. Kapabiliteter: 80 räcker, 70 inte |
+| broker | 3M | 120 | Vanlig | Alla | Provat med 1 MB och fyra sessioner. 2M räcker, 1900K inte. Kapabiliteter: 90 räcker, 80 inte |
 | picker | 12M | 400 | Vanlig | Alla | Uppskattat efter viewer. Sätts om i P3.1 |
 | picker_font | 4M | 150 | Vanlig | Alla | Som viewer_font |
 | inner | 64M | 2000 | Vanlig | Alla | Uppskattat. Utan filväljaren räcker 40M och 1200 |
