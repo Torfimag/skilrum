@@ -77,6 +77,17 @@ namespace Logic {
 
 	struct Shown { Kind kind; unsigned long length; };
 
+	/*
+	 * Whether a file may be lent. Ask before it is opened and before any memory is
+	 * used for it. The reason for a no is for the user, never for the viewer.
+	 */
+	enum class File : unsigned {
+		MAY_BE_LENT = 0,
+		NOT_A_FILE  = 1,  /* a link, a folder or a device                      */
+		EMPTY       = 2,  /* nothing in it, or a special file such as a pipe   */
+		TOO_BIG     = 3   /* more than one megabyte (rule R6)                  */
+	};
+
 	/* a buffer this many times as long as the name always gives WHOLE */
 	static constexpr unsigned long ROOM_PER_BYTE = 6;
 
@@ -86,6 +97,12 @@ namespace Logic {
 
 		/* milliseconds from NOTIFY to TIME_UP */
 		unsigned logic_time_to_let_go_ms();
+
+		/*
+		 * 'ordinary' is 1 if the file server says that it is an ordinary file, and 0
+		 * for everything else. 'size' is what the file server says, in bytes.
+		 */
+		File logic_judge_file(unsigned ordinary, unsigned long size);
 
 		/*
 		 * Write the name to 'out' so that it cannot mislead the user. There is

@@ -73,6 +73,10 @@ fn header_and_rust_use_the_same_numbers() {
         numbers(part("enumclassKind:unsigned")),
         expected(&["NOTHING", "WHOLE", "CUT"], 0)
     );
+    assert_eq!(
+        numbers(part("enumclassFile:unsigned")),
+        expected(&["MAY_BE_LENT", "NOT_A_FILE", "EMPTY", "TOO_BIG"], 0)
+    );
     let room = format!("ROOM_PER_BYTE={};", name::ROOM_PER_BYTE);
     assert!(header.contains(&room));
 }
@@ -126,6 +130,30 @@ fn events_and_actions_have_the_right_numbers() {
 #[test]
 fn r10_the_time_limit_reaches_the_shell() {
     assert_eq!(logic_time_to_let_go_ms(), 500);
+}
+
+/// Each answer, with its number.
+#[test]
+fn r6_the_answer_about_a_file_reaches_the_shell() {
+    const MAX: u64 = file::MAX_SIZE;
+    for (ordinary, size, answer) in [
+        (1, 1, 0),
+        (1, MAX, 0),
+        (1, MAX + 1, 3),
+        (1, (1 << 32) + 1, 3),
+        (1, u64::MAX, 3),
+        (1, 0, 2),
+        (0, 1, 1),
+        (0, 0, 1),
+        (2, 1, 1),
+        (u32::MAX, 1, 1),
+    ] {
+        assert_eq!(
+            logic_judge_file(ordinary, size),
+            answer,
+            "{ordinary} {size}"
+        );
+    }
 }
 
 #[test]
