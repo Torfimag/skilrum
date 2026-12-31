@@ -1,0 +1,22 @@
+[package]
+name = "boundary-text"
+description = "Where the viewer calls the Rust code that makes rows of a file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+doctest = false
+
+[dependencies]
+text = { path = "../../text", version = "0.0.0" }
+
+# As in the crate `boundary`: `unsafe` is needed here, and every use is explained.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"

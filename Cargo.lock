@@ -10,5 +10,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "boundary-text"
+version = "0.0.0"
+dependencies = [
+ "text",
+]
+
+[[package]]
 name = "logic"
+version = "0.0.0"
+
+[[package]]
+name = "text"
 version = "0.0.0"

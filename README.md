@@ -26,15 +26,20 @@ grants nothing.
 Here now:
 
 - `test` — runs the checks, see below.
+- `components/` — our own programs for Genode. So far the document viewer,
+  which is not trusted.
 - `tests/genode/` — test programs that run on Genode's own kernel.
 - `logic/` — rules and decisions in Rust that do not need Genode.
-- `boundary/` — where C++ calls the logic, with the C++ header. The only
-  Rust with `unsafe`.
+- `text/` — turns a file into rows for the viewer, in Rust.
+- `boundary/` — where C++ calls the Rust code, with the C++ headers. The
+  only Rust with `unsafe`. `boundary/text/` is for the viewer and is built
+  apart from the rest.
 - `tests/boundary/` — random input through that boundary.
 - `tools/` — the conductor, which builds, starts QEMU and judges.
 - `docs/` — the 19 rules (`regler.md`), what each program may reach
   (`rattighetskarta.md`) and how it may use it (`kontrakt.md`), all in
   Swedish, the log and decision records.
+- `docs/manual/` — the technical manual, in Swedish. One page so far.
 - `third_party/genode/` — a locked copy of what we need from Genode.
 - `genode-derived/` — for code derived from Genode's source; see the
   licence note below. Empty.
@@ -42,9 +47,9 @@ Here now:
 Later:
 
 - `rt/` — the only layer that knows Genode's interfaces.
-- `components/` — our own components (the permission core).
+- `components/` — also the permission core: the file broker and the file
+  picker.
 - `poc/` — the 0.1 proof-of-concept and the "break out" challenge.
-- `docs/manual/` — the technical manual.
 
 ## Building
 
@@ -55,20 +60,23 @@ There is nothing to use yet, only checks to run. The target is Sculpt OS
 |---|---|---|
 | `./test 1` | Formatting, warnings, tests, dependencies, rule coverage | [rustup](https://rustup.rs), `cargo-deny`, Python 3.9 |
 | `./test deep` | Changes the logic in small ways to see that a test notices, and sends random input through the boundary | As below, and `clang`, `libclang-rt-18-dev`, `cargo-mutants` |
-| `./test 2` | Test programs on Genode's own kernel in QEMU | Ubuntu 24.04 on x86-64, `qemu-system-x86`, `expect`, `libfl2`, Genode's tool chain |
+| `./test 2` | Test programs on Genode's own kernel in QEMU | Ubuntu 24.04 on x86-64, `qemu-system-x86`, `expect`, `tcl`, `libfl2`, Genode's tool chain |
 | `./test 3` | The same on a real computer | Not built. Reports failure, not success |
 
 ```bash
 cargo install cargo-deny --locked
 ./test 1
 
-sudo apt install qemu-system-x86 expect libfl2
+sudo apt install qemu-system-x86 expect tcl libfl2
 tools/install_tool_chain
 ./test 2
 ```
 
-What `./test 2` shows so far, with small test programs and not the real
-components: a program that is given one file cannot reach its
+What `./test 2` shows so far. The viewer shows a file in a window, and the
+test reads the text from the picture of the screen. The viewer gets no key
+presses, lives on when the file is taken back, and copes with a refusal and
+with a file that lies about its length. The rest is shown with small test
+programs and not the real components: a program that is given one file cannot reach its
 neighbour or any other service we try, borrowed memory cannot be changed
 and cannot be read after it is taken back, and a program that lets go in
 time lives on. When to lend and take back is decided by the Rust logic.

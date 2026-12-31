@@ -1,8 +1,8 @@
 """Checks that Genode's font has every character that our logic shows as it is.
 
-Rule R8 demands a code for a character that the font lacks. The list of characters
-is in logic/tests/name.rs, where another test makes sure that exactly those are
-shown as they are.
+Rule R8 demands a code for a character in a file name that the font lacks. The list of
+characters is in logic/tests/name.rs, where another test makes sure that exactly those
+are shown as they are. The viewer has a longer list for what is in the file.
 """
 
 import re
@@ -20,6 +20,12 @@ def shown_characters(source):
     letters = re.search(r'^const LETTERS: &str = "(.+)";$', source, re.M).group(1)
     ascii_part = [chr(code) for code in range(0x20, 0x7F) if chr(code) != "\\"]
     return ascii_part + list(letters)
+
+
+def shown_in_files(source):
+    """Return the characters, from the text of text/tests/text.rs."""
+    signs = re.search(r'^const SIGNS: &str = "(.+)";$', source, re.M).group(1)
+    return [chr(code) for code in range(0x20, 0x7F)] + list(signs)
 
 
 def pictures(font):
@@ -108,9 +114,13 @@ def archive_name():
 
 def check():
     """Return problems for all of Genode's fonts."""
-    source = (genode.ROOT / "logic/tests/name.rs").read_text(encoding="utf-8")
-    characters = shown_characters(source)
     problems = []
-    for name, font in read_fonts().items():
-        problems += [name + ", " + p for p in judge(characters, pictures(font))]
+    for path, find in (
+        ("logic/tests/name.rs", shown_characters),
+        ("text/tests/text.rs", shown_in_files),
+    ):
+        characters = find((genode.ROOT / path).read_text(encoding="utf-8"))
+        for name, font in read_fonts().items():
+            found = judge(characters, pictures(font))
+            problems += ["{}, {}: {}".format(path, name, p) for p in found]
     return problems
