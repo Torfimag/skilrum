@@ -1,16 +1,33 @@
 # The real file broker and the real document viewer together, with the folder. This is
 # everything that docs/rattighetskarta.md has for P2, and the limits are read from it.
-# STEPS is what the user does.
+# STEPS is what the user does. RECORD writes down what Genode says about the programs.
+# TWIN gives the viewer more than the map says, and has a program more that reads the folder.
 
 source [file dirname [info script]]/broker.inc
+if {[given RECORD] == "yes"} { source [file dirname [info script]]/recorder.inc }
 
 create_boot_directory
 install_window_parts
 install_file folder.raw [given FOLDER]
 
 set programs "[file_broker][font_server viewer_font viewer][viewer]"
-set inner [inner { broker viewer viewer_font "viewer -> view" } $programs \
-	[concat broker $font_modules $viewer_modules] $folder_service]
+set names { broker viewer viewer_font "viewer -> view" }
+set modules [concat broker $font_modules $viewer_modules]
 
-install_config "config[parent_provides][start_timer][nitpicker][folder]$inner[desk [given STEPS]]\n-\n"
-build_boot_image { broker test-desk viewer }
+if {[given TWIN] == "yes"} {
+	set programs [string map [list $last_processor ""] $programs]
+	regsub {(start viewer \| caps: \d+) \| ram: \S+ \| priority: -1} $programs {\1 | ram: 13M} programs
+	lappend names spy
+	lappend modules test-prowler
+	append programs "
++ start spy | caps: 150 | ram: 4M
+  + binary test-prowler
+  + config
+  + route[modules { ld.lib.so test-prowler }]
+    + service File_system | label: documents -> / | + parent | label: broker -> /[own spy]" }
+
+set inner [inner $names $programs $modules $folder_service]
+
+set config "config[parent_provides][start_timer][nitpicker][folder]$inner[desk [given STEPS]]\n-\n"
+if {$recorded == "yes"} { install_recorded $config } else { install_config $config }
+build_boot_image { broker test-desk viewer test-recorder test-prowler }

@@ -18,6 +18,7 @@ import time
 import broker
 import font
 import genode
+import recorded
 import screen
 import window
 from lines import faults, not_started, parse, said
@@ -685,6 +686,7 @@ def scenarios():
         ),
         *window.scenarios(),
         *broker.scenarios(),
+        *recorded.scenarios(),
     ]
 
 
@@ -723,18 +725,27 @@ def steps(folder):
 
     for name, script, values, finished, judge in scenarios():
         file_name = re.sub(r"\W+", "_", name)
-        image = []
+        image, texts = [], {}
         problems, output = attempt(
             lambda: image.append(genode.boot_image(script, file_name, values))
         )
         hashes = {}
         if not problems:
             hashes["image-hw.elf"] = genode.sha256(image[0])
-            log, problems = boot(image[0], finished, values.get("CORES", "1"))
+            if script == "document":
+                problems, output = attempt(
+                    lambda: texts.update(recorded.configuration(image[0], file_name, values))
+                )
+                if not problems:
+                    problems = recorded.judge_configuration(texts, values)
+            log, found = boot(image[0], finished, values.get("CORES", "1"))
             (folder / (file_name + ".log")).write_bytes(log)
-            problems += judge(parse(log), values)
+            problems += found + judge(parse(log), values)
             for title, picture in screen.pictures(parse(log), window.DESK).items():
                 name_of_picture = "{}-{}.png".format(file_name, title)
                 (folder / name_of_picture).write_bytes(screen.png(picture))
             output = log.decode("utf-8", "backslashreplace")
         yield name, problems, output, hashes
+
+        if judge is recorded.judge and values["TWIN"] == "no" and not problems:
+            yield ("planted errors", *recorded.plant_all(texts, values, parse(log)), {})

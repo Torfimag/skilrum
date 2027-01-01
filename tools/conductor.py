@@ -13,6 +13,7 @@ import subprocess
 import deep
 import genode
 import layer2
+import manual
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MILESTONES = ["F", "P0", "P1", "P2", "P3", "P4", "P5"]
@@ -174,6 +175,13 @@ def layer_1(_):
         problems, note = [str(error)], ""
     yield "rule coverage", problems, note, {}
 
+    try:
+        problems, names = manual.check()
+        note = "a page for each of " + ", ".join(names)
+    except (OSError, ValueError) as error:
+        problems, note = [str(error)], ""
+    yield "manual", problems, note, {}
+
 
 def versions(layer):
     if layer == "deep":
@@ -222,7 +230,7 @@ def main(arguments):
                 print("       - " + problem)
             for line in output.strip().splitlines()[-25:]:
                 print("       | " + line)
-        elif step.startswith(("rule coverage", "mutations", "fuzzing")):
+        elif step.startswith(("rule coverage", "manual", "mutations", "fuzzing", "planted errors")):
             print("       " + output)
         report["steps"].append({"step": step, "problems": problems, "sha256": hashes})
 

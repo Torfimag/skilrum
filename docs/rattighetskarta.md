@@ -1,6 +1,6 @@
 # Rättighetskarta
 
-*Version 1.4 · Senast ändrad 2026-12-31 · Gäller när projektägaren har godkänt den. Hör till reglerna R1 och R17. En ändring som ger någon mer rätt kräver ett skäl i samma pull request. Regelkontrollen (P2.4) ska läsa tabellerna, så behåll deras form.*
+*Version 1.5 · Senast ändrad 2027-01-01 · Gäller när projektägaren har godkänt den. Hör till reglerna R1 och R17. En ändring som ger någon mer rätt kräver ett skäl i samma pull request. **Regelkontrollen läser tabellerna** (`manual/regelkontroll.md`) och blir röd när något är mer eller mindre än de säger, så behåll deras form.*
 
 **Kartan svarar på en fråga: vad kan varje program nå?** Det som inte står här finns inte. Namnen är de som används i konfigurationen.
 
@@ -44,6 +44,7 @@ Varje program får sina egna programfiler (`ROM`, var och en med namn), sin egen
 | picker | File_system | font | picker_font | Läsa typsnitt | Dialogbiblioteket | P3 |
 | picker | Timer | picker | timer | Klocka | Hindra förhastade klick | P3 |
 | picker | PD, CPU, LOG | view | kärnan | Ett hjälpprogram, `menu_view` | Dialogbiblioteket | P3 |
+| inner | Timer | inner | timer | Klocka | Märka när ett program slutat svara | P2 |
 | inner | ROM, PD, CPU, LOG, Timer, Gui, File_system | bara namnen ovan | yttre init | Det som raderna ovan kräver | Dela ut, starta om | P2 |
 
 - **viewer** kan aldrig ändra kopian, och förlorar den när den tas tillbaka.
@@ -54,20 +55,33 @@ Varje program får sina egna programfiler (`ROM`, var och en med namn), sin egen
 - **viewer** och **picker** har ingen koppling till varandra. En begäran från viewer öppnar pickers fönster, men bara genom broker.
 - *Raderna för typsnitt och `view` i picker utgår om den kan rita utan dialogbiblioteket (BR197).*
 
+## Programfiler
+
+Det här är `ROM` i grunden, utom `ld.lib.so`, som alla får. Den första filen är programmet självt.
+
+| Program | Filer |
+|---|---|
+| viewer | `viewer`, `dialog.lib.so`, `sandbox.lib.so`, `menu_view`, `menu_view_style.tar`, `vfs.lib.so`, `libc.lib.so`, `libm.lib.so`, `libpng.lib.so`, `zlib.lib.so` |
+| viewer_font | `vfs`, `vfs.lib.so`, `vfs_ttf.lib.so`, `libc.lib.so`, `libm.lib.so`, `Vera.ttf`, `VeraMono.ttf` |
+| broker | `broker` |
+| inner | `init`, och filerna ovan för att dela ut dem |
+
 ## Gränser
 
-| Program | Minne | Kapabiliteter | Processor | Kärna | Underlag |
-|---|---|---|---|---|---|
-| viewer | 12M | 400 | Lägst | Bara den sista | Provat med 1 MB. 8M räcker nätt och jämnt, 7M inte. Kapabiliteter: 220 räcker |
-| viewer_font | 4M | 150 | Lägst | Alla | Provat |
-| broker | 3M | 120 | Vanlig | Alla | Provat med 1 MB och fyra sessioner. 2M räcker, 1900K inte. Kapabiliteter: 90 räcker, 80 inte |
-| picker | 12M | 400 | Vanlig | Alla | Uppskattat efter viewer. Sätts om i P3.1 |
-| picker_font | 4M | 150 | Vanlig | Alla | Som viewer_font |
-| inner | 64M | 2000 | Vanlig | Alla | Uppskattat. Utan filväljaren räcker 40M och 1200 |
+| Program | Minne | Kapabiliteter | Processor | Kärna | Övervakas | Underlag |
+|---|---|---|---|---|---|---|
+| viewer | 12M | 400 | Lägst | Bara den sista | 20 | Provat med 1 MB. 8M räcker nätt och jämnt, 7M inte. Kapabiliteter: 220 räcker |
+| viewer_font | 4M | 150 | Lägst | Alla | Nej | Provat |
+| broker | 3M | 120 | Vanlig | Alla | 2 | Provat med 1 MB och fyra sessioner. 2M räcker, 1900K inte. Kapabiliteter: 90 räcker, 80 inte |
+| picker | 12M | 400 | Vanlig | Alla | Sätts i P3.3 | Uppskattat efter viewer. Sätts om i P3.1 |
+| picker_font | 4M | 150 | Vanlig | Alla | Nej | Som viewer_font |
+| inner | 64M | 2000 | Vanlig | Alla | Nej | Uppskattat. Utan filväljaren räcker 40M och 1200 |
 
 Minne och kapabiliteter är tak. **Processorn har inget tak,** bara en ordning: ett program med *Lägst* får minst när andra behöver den. Se `kontrakt.md`.
 
 **Kärna** säger vilka processorer programmet får köra på. *Bara den sista* gäller även allt som visaren startar, och är en enda även där varje kärna räknas som två. Det är tillfälligt (BR203), se val 8.
+
+**Övervakas** är hur många svar i rad som får utebli innan `inner` startar om programmet. Den frågar tio gånger i sekunden.
 
 ## Vad ingen av dem får
 
@@ -99,6 +113,32 @@ Tangentbord, nätverk, urklipp, skärmbild, andras loggar, avlyssning (`TRACE`),
 
 8. **Visaren får bara en processor, den sista** (BR203). Skälet är ett fel i Genode som inte är utrett (#6034), där datorn kan frysa när ett program har trådar på flera. Den sista är aldrig samma som förmedlarens, utom på en dator med en enda. Platsen anges i en karta med 64 kolumner och två rader, som kärnan krymper till den verkliga. **Ändra inte platsen utan att fråga projektägaren:** låset är bara provat där.
 
+## Genodes program runt `inner`
+
+Samma form som tabellerna ovan, så att regelkontrollen kan visa att inget annat än `documents` når disken, och inget annat än `disk` når avbilden. `timer` får bara grunden, eftersom klockan i den här kärnan inte behöver någon hårdvara *(provat)*. *Alla* betyder att kopplingen inte begränsar vad programmet ber om. I testerna spelar programmet `desk` skärm, mus och tangentbord.
+
+| Program | Tjänst | Namn | Från | Vad det ger | Varför | Steg |
+|---|---|---|---|---|---|---|
+| nitpicker | Timer | alla | timer | Klocka | Rita i jämn takt | P2 |
+| disk | ROM | folder.raw | kärnan | Avbilden med mappen | Göra en disk av den | P2 |
+| documents | Block | alla | disk | Läsa disken | Läsa filerna | P2 |
+| documents | Timer | alla | timer | Klocka | Filservern | P2 |
+| documents | RM | alla | kärnan | Egna minneskartor | Delen från NetBSD startar inte utan | P2 |
+
+| Program | Filer |
+|---|---|
+| timer | `timer` |
+| nitpicker | `nitpicker` |
+| disk | `vfs_block`, `vfs.lib.so` |
+| documents | `vfs`, `vfs.lib.so`, `vfs_rump.lib.so`, `rump.lib.so`, `rump_fs.lib.so` |
+
+| Program | Minne | Kapabiliteter | Processor | Kärna | Övervakas | Underlag |
+|---|---|---|---|---|---|---|
+| timer | 4M | 120 | Vanlig | Alla | Nej | Provat |
+| nitpicker | 12M | 300 | Vanlig | Alla | Nej | Provat |
+| disk | 8M | 200 | Vanlig | Alla | Nej | Provat |
+| documents | 32M | 300 | Vanlig | Alla | Nej | Provat |
+
 ## Genodes delar som vi måste lita på
 
 | Del | Når |
@@ -106,9 +146,21 @@ Tangentbord, nätverk, urklipp, skärmbild, andras loggar, avlyssning (`TRACE`),
 | Kärnan och yttre init | Allt |
 | nitpicker | Alla fönster, all inmatning |
 | Drivrutiner för skärm, mus och tangentbord | Sin hårdvara |
-| `documents`, filservern (`vfs` med `vfs_rump`) | Disken från `disk`, och egna minneskartor (`RM`). Den håller förmedlaren till läsning. Innehåller C-biblioteket och kod från NetBSD för ext2 |
+| `documents`, filservern (`vfs` med `vfs_rump`) | Disken från `disk`, och egna minneskartor (`RM`). Den håller förmedlaren till läsning. Innehåller kod från NetBSD för ext2 |
 | `disk` (`vfs_block`), och det som avbilden ligger på | Avbilden med mappen. Förmedlaren når ingen av dem |
 | timer | Klockan |
+
+## Provat 2027-01-01 med regelkontrollen, i QEMU på Genodes egen kärna
+
+Kartan jämförs nu med konfigurationen och med det som Genode rapporterar under drift, i varje körning av `./test 2`. Första gången hittade den fem saker, och alla är rättade:
+
+- **`timer` fick öppna minne och trådar under valfritt namn.** Nu bara sina egna.
+- **`inner` fick öppna fönster och klockor under valfritt namn.** Nu bara för de program som står i kartan.
+- **`timer` hade rätt till hårdvara** (`IO_PORT`, `IO_MEM`, `IRQ`) som den aldrig använder. Borttaget.
+- **`documents` hade C-biblioteket** utan att ladda det. Borttaget.
+- **`inner` har en egen klocka,** som saknades i kartan. Införd.
+
+Visarens alla trådar, även hjälpprogrammets, ligger på den sista processorn och har lägst ordning, enligt kärnan själv.
 
 ## Provat 2026-12-31 med den riktiga förmedlaren, i QEMU på Genodes egen kärna
 

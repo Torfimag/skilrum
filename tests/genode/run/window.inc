@@ -8,20 +8,6 @@
 
 source [file dirname [info script]]/common.inc
 
-# one ROM module each, by name
-proc modules { names } {
-	set routes ""
-	foreach name $names { append routes "
-    + service ROM | label_last: $name | + parent" }
-	return $routes }
-
-# memory, threads and a log, all of them its own. A second session with another name is
-# refused, also for the two that 'start' in common.inc leaves open.
-proc own { name } { return "
-    + service PD  | unscoped_label: $name | + parent
-    + service CPU | unscoped_label: $name | + parent
-    + service LOG | unscoped_label: $name | + parent" }
-
 # a font server with two fonts and nothing else, for one program
 proc font_server { name client } { return "
 + start $name | caps: 150 | ram: 4M | priority: -1
@@ -84,14 +70,22 @@ proc broker { config } { return "
     + service Timer | + parent | label: broker[own broker]" }
 
 #
-# The inner init, which gets only what the programs in it need, by name. 'services' is
-# for what only some of the scripts have.
+# The inner init, which gets only what the programs in it need, by name, and a clock of its
+# own for the heartbeat. It asks for that one without a name. 'services' is for what only
+# some of the scripts have.
 #
 proc inner { programs text modules {services ""} } {
 	set named ""
 	foreach program $programs { foreach service { PD CPU LOG } { append named "
     + service $service | label: $program | + parent" } }
-	set config "config | prio_levels: 2
+
+	# a window or a clock only for the programs that are given one in 'text', by name
+	foreach { service server } { Gui nitpicker  Timer timer } {
+		set pattern "service $service \\| \\+ parent \\| label: (\\S+)"
+		foreach { all program } [regexp -all -inline $pattern $text] { append named "
+    + service $service | label: $program | + child $server" } }
+
+	set config "config | prio_levels: 2[recording $::report]
 + heartbeat | rate_ms: 100
 + affinity-space | $::processors
 + parent-provides
@@ -101,15 +95,16 @@ proc inner { programs text modules {services ""} } {
   + service LOG
   + service Timer
   + service Gui
-  + service File_system$text"
+  + service File_system[recording {
+  + service Report}]$text"
 	install_text inner.config "$config\n-\n"
 	return "
 + start inner | caps: 2000 | ram: 64M
   + binary init
-  + route[modules [concat ld.lib.so init $modules]]
-    + service ROM | label: config | + parent | label: inner.config$named
-    + service Gui | + child nitpicker
-    + service Timer | + child timer$services[own inner]" }
+  + route[modules [lsort -unique [concat ld.lib.so init $modules]]]
+    + service ROM | label: config | + parent | label: inner.config$named$services
+    + service Timer | label: | + child timer[recording {
+    + service Report | label: state | + parent}][own inner]" }
 
 #
 # The screen server. FOCUS is what the viewer's windows are allowed. With "none" it

@@ -597,6 +597,7 @@ def scenario(way="asks", file=None, others=None, **named):
     values.update({"LOCKED": "yes", "WATCHED": "yes", "FILES": "no", "NEXT": "no"})
     values.update({"LIE": "", "TAKE_BACK": "0", "CORES": "1", "FOCUS": "none", "OPEN": "no"})
     values.update({"HELPER": "no", "BROKER": "broker", "BROKER_WATCHED": "yes"})
+    values.update({"RECORD": "no", "TWIN": "no"})
     values.update(window.limits(rights_map, "broker"))
     values.update(window.limits(rights_map, "viewer"))
     if not named.get("LIE"):

@@ -290,6 +290,37 @@ def boot_image(script, name, values):
     return image
 
 
+def configuration(image, name, module):
+    """Return a configuration that is in a boot image, from the copy of it.
+
+    It is compared with the image, so that what is judged is what runs.
+    """
+    path = BUILD / "var" / "run" / "{}.{}".format(name, module)
+    text = path.read_bytes()
+    if len(text) < 100 or text not in image.read_bytes():
+        raise Failed("{} is not what is in the boot image".format(path.name))
+    return text.decode("utf-8")
+
+
+def place_words(header=None):
+    """Return the words for a place among the processors that the locked Genode knows.
+
+    They are read from its own code, because it skips a word that it does not know. Then a
+    program that is to be kept on one processor can run on all of them.
+    """
+    if header is None:
+        path = DEPOT / "genodelabs/api/base" / VERSIONS["api/base"] / "include/base/affinity.h"
+        header = path.read_text("utf-8")
+    words = set()
+    for kind in ("Space", "Location"):
+        code = header.partition("static {} from_node(".format(kind))[2].partition("\n\t\t\t\t}")[0]
+        found = re.findall(r'attribute_value\("(\w+)"', code)
+        if len(found) != {"Space": 2, "Location": 4}[kind]:
+            raise Failed("cannot see which words Genode knows for a place")
+        words |= set(found)
+    return words
+
+
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
