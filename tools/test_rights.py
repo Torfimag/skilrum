@@ -308,10 +308,10 @@ class SmallChanges(unittest.TestCase):
                 return []  # the one that has no meaning
             return ["red"] * (wrong != texts and "ram: 2M" not in wrong["outer"])
 
-        problems, number = self.unnoticed(check)
+        problems, note = self.unnoticed(check)
         self.assertEqual(len(problems), 1)
         self.assertIn("not noticed, outer: another ram", problems[0])
-        self.assertGreater(number, 20)
+        self.assertIn(" 1 are values without meaning", note)
         # and the list of what has no meaning must be right
         problems, _ = self.unnoticed(lambda texts, wrong: ["red"])
         self.assertEqual(len(problems), 1)

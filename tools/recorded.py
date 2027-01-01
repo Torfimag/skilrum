@@ -178,7 +178,7 @@ def plant_all(texts, values, lines):
 
 
 def change_all(texts, values, lines):
-    """Make a small change of every word and of every cell. Return (problems, how many)."""
+    """Make a small change of every word and of every cell. Return (problems, a sentence)."""
     last, found = _recorded(texts, lines)
     if not found:
         return ["nothing was recorded to compare the map with"], ""
@@ -188,8 +188,7 @@ def change_all(texts, values, lines):
             {**last, "map": wrong["map"]}, values
         )
 
-    problems, number = planted.unnoticed(texts, check)
-    return problems, "{} words and cells, each one changed and noticed".format(number)
+    return planted.unnoticed(texts, check)
 
 
 def _recorded(texts, lines):

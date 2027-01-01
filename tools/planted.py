@@ -474,7 +474,7 @@ def changes_of_cells(text):
 
 
 def unnoticed(texts, check):
-    """Make every small change, one at a time. Return (problems, how many they were).
+    """Make every small change, one at a time. Return (problems, a sentence about it).
 
     'texts' is the map and both configurations, and what was recorded while they ran.
 
@@ -491,4 +491,6 @@ def unnoticed(texts, check):
         if bool(check({**texts, where: new})) != meaning:
             text = "not noticed, {}: {}" if meaning else "is not without meaning, {}: {}"
             problems.append(text.format(where, what))
-    return problems, len(changes)
+    free = sum(not meaning for *_, meaning in changes)
+    note = "{} words and cells changed. {} are values without meaning, the rest are noticed"
+    return problems, note.format(len(changes), free)
