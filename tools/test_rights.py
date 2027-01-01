@@ -19,31 +19,37 @@ def node(text):
     return hid.read("config\n" + text + "\n-\n").children[0]
 
 
+def with_row(before, row):
+    """Return the map with one more row, just before the one that begins like this."""
+    assert MAP.count("\n" + before) == 1, before
+    return MAP.replace("\n" + before, "\n" + row + "\n" + before)
+
+
 class ReadMap(unittest.TestCase):
     def test_r1_the_map_is_read(self):
         found = rights.read_map(MAP)
         programs = {"viewer", "viewer_font", "broker", "inner"}
         self.assertEqual(set(found.inside.files), programs)
         self.assertEqual(set(found.outside.files), {"timer", "nitpicker", "disk", "documents"})
-        viewer = {(r.service, r.name) for r in found.inside.rights if r.program == "viewer"}
-        expected = {("ROM", "file"), ("Gui", "viewer"), ("File_system", "font")}
-        expected |= {("Timer", "viewer"), ("PD", "view"), ("CPU", "view"), ("LOG", "view")}
+        self.assertEqual(found.tests.files, {"desk": ("test-desk",)})
+        viewer = {r[1:] for r in found.inside.rights if r.program == "viewer"}
+        expected = {("ROM", "file", "broker", 1), ("Gui", rights.ANY, "nitpicker", 1)}
+        expected |= {("File_system", "font ->", "viewer_font", 1)}
+        expected |= {("Timer", rights.ANY, "timer", 4)}
+        expected |= {(service, "view", rights.KERNEL, 1) for service in rights.OWN}
         self.assertEqual(viewer, expected)
         self.assertEqual(found.inside.limits["viewer"], ("12M", "400", True, True, "20"))
         self.assertEqual(found.inside.limits["broker"], ("3M", "120", False, False, "2"))
+        self.assertEqual(found.settings["inner", "rate_ms", ""], "100")
 
-    def test_r1_only_broker_reaches_the_folder_and_only_documents_the_disk(self):
-        found = rights.read_map(MAP)
-        everyone = found.inside.rights + found.outside.rights
-        for source, client in (("documents", "broker"), ("disk", "documents")):
-            self.assertEqual([r.program for r in everyone if r.source == source], [client])
-        self.assertEqual([r.program for r in everyone if r.name == "folder.raw"], ["disk"])
-
-    def test_r1_what_is_not_built_yet_is_left_out(self):
-        self.assertIn("| picker | Gui | picker |", MAP)
+    def test_r1_what_is_planned_is_left_out(self):
+        self.assertIn("| picker | Gui | allt |", MAP)
         found = rights.read_map(MAP)
         self.assertNotIn("picker", {r.program for r in found.inside.rights})
         self.assertNotIn("picker_font", found.inside.files)
+        # and a plan in the wrong table is not read as something else
+        with self.assertRaises(ValueError):
+            rights.read_map(MAP.replace("| " + rights.PLANNED, "| Program"))
 
     def test_r1_a_map_that_cannot_be_read_is_an_error(self):
         for old, new in (
@@ -52,30 +58,85 @@ class ReadMap(unittest.TestCase):
             ("| Lägst | Bara den sista | 20 |", "| Lägst | Den sista | 20 |"),
             ("| Lägst | Bara den sista | 20 |", "| Lägst | Bara den sista | Ja |"),
             ("| Lägst | Bara den sista | 20 |", "| Lägst | Bara den sista |"),
-            ("| Dela ut, starta om | P2 |", "| Dela ut, starta om | |"),
-            ("| bara namnen ovan |", "| alla |"),
+            ("| viewer | Timer | allt | timer | 4 |", "| viewer | Timer | allt | timer | |"),
+            ("| viewer | Timer | allt | timer | 4 |", "| viewer | Timer | allt | timer | 0 |"),
+            ("| viewer | Timer | allt |", "| viewer | Timer | inget namn |"),
+            ("| viewer | Timer | allt |", "| viewer | Timer | timer |"),
+            ("| viewer | PD, CPU, LOG | `view` |", "| viewer | PD, CPU, LOG | allt |"),
+            ("| inner | Timer | inget namn |", "| outer | Timer | inget namn |"),
+            ("| inner | 64M |", "| outer | 64M |"),
             ("| broker | `broker` |", "| broker | broker |"),
             ("| broker | `broker` |\n", ""),
             ("| broker | `broker` |", "| broker | `broker` |\n| broker | `viewer` |"),
             (
-                "| Minne | Kapabiliteter | Processor | Kärna | Övervakas | Underlag |\n|---",
-                "| Minne | Caps | Processor | Kärna | Övervakas | Underlag |\n|---",
+                "| Kapabiliteter | Turordning | Processorer |",
+                "| Caps | Turordning | Processorer |",
             ),
-            (
-                "| nitpicker | Timer |",
-                "| nitpicker | Timer | alla | timer | x | x | P2 |\n| nitpicker | Timer |",
-            ),
-            # the map itself says that nobody in it may have this
-            (
-                "| broker | Timer |",
-                "| broker | IO_MEM | alla | kärnan | x | x | P2 |\n| broker | Timer |",
-            ),
+            ("| Inställning | Värde |", "| Inställningar | Värde |"),
+            ("| disk | `writeable` | no |", "| disk | writeable | no |"),
+            ("| disk | `writeable` | no |", "| documents | `writeable` | no |"),
+            ("| I `inner` |", "| Inne |"),
         ):
             self.assertIn(old, MAP)
             with self.assertRaises(ValueError, msg=new):
                 rights.read_map(MAP.replace(old, new, 1))
         with self.assertRaises(ValueError):
+            rights.read_map(
+                with_row(
+                    "| nitpicker | Timer |", "| nitpicker | Timer | allt | timer | 1 | x | x |"
+                )
+            )
+        with self.assertRaises(ValueError):
             rights.read_map("")
+
+
+class MapAndRules(unittest.TestCase):
+    """The check goes by the map. Here the map itself is held against docs/regler.md."""
+
+    rights_map = rights.read_map(MAP)
+
+    def clients(self, source):
+        everyone = self.rights_map.inside.rights + self.rights_map.outside.rights
+        return [right.program for right in everyone if right.source == source]
+
+    def test_r2_r6_only_broker_reaches_the_folder_and_only_documents_the_disk(self):
+        self.assertEqual(self.clients("documents"), ["broker"])
+        self.assertEqual(self.clients("disk"), ["documents"])
+        everyone = self.rights_map.inside.rights + self.rights_map.outside.rights
+        self.assertEqual([r.program for r in everyone if r.asks == "folder.raw"], ["disk"])
+
+    def test_r6_the_folder_is_only_for_reading(self):
+        for program in ("documents", "disk"):
+            self.assertEqual(self.rights_map.settings[program, "writeable", ""], "no")
+
+    def test_r19_viewer_gets_no_keys(self):
+        self.assertEqual(self.rights_map.settings["nitpicker", "focus", "viewer"], "none")
+
+    def test_r3_nobody_gets_what_the_map_forbids(self):
+        never = (
+            "Nic Uplink Capture Event Report Usb TRACE IO_MEM IO_PORT IRQ Platform RM".split()
+        )
+        rows = MAP.partition("| Ingen får |")[2].partition("\n\n")[0]
+        for service in [*never, "ROM clipboard"]:
+            self.assertIn("`{}`".format(service), rows)
+        for service in never:
+            row = "| viewer | {} | allt | nitpicker | 1 | x | x |".format(service)
+            wrong = with_row("| broker | Timer |", row)
+            # also when somebody has written that the service is allowed
+            allowed = wrong.replace("| I `inner` | ", "| I `inner` | `{}`, ".format(service))
+            for text, words in ((wrong, "other services"), (allowed, "nobody gets")):
+                with self.assertRaisesRegex(ValueError, words, msg=service):
+                    rights.read_map(text)
+
+    def test_r3_nobody_gets_the_clipboard(self):
+        row = "| viewer | ROM | `clipboard` | broker | 1 | x | x |"
+        with self.assertRaisesRegex(ValueError, "nobody gets"):
+            rights.read_map(with_row("| broker | Timer |", row))
+
+    def test_r1_a_service_that_nobody_has_heard_of(self):
+        row = "| viewer | Gpu | allt | gpu | 1 | x | x |"
+        with self.assertRaisesRegex(ValueError, "other services"):
+            rights.read_map(with_row("| broker | Timer |", row))
 
 
 class Place(unittest.TestCase):
@@ -142,6 +203,17 @@ class Routes(unittest.TestCase):
             problems, routes = self.read(rule)
             self.assertEqual((len(problems), routes), (1, []), rule)
 
+    def test_words_that_nobody_looks_at(self):
+        start = node("+ start x\n  + route | odd: 1\n    + service ROM | + parent")
+        self.assertEqual(rights.read_routes(start)[0], ["cannot judge the words beside route"])
+        for text in (
+            "+ provides | odd: 1",
+            "+ provides | + odd",
+            "+ provides | + service A | odd: 1",
+        ):
+            self.assertTrue(rights._services([node(text)])[0], text)
+        self.assertEqual(rights._services([node("+ provides | + service A")]), ([], ["A"]))
+
     def test_more_less_and_twice(self):
         self.assertEqual(rights.compare("has", {"a", "b"}, ["b", "a"]), [])
         found = rights.compare("has", {"a", "b"}, ["b", "b", "c"])
@@ -151,6 +223,99 @@ class Routes(unittest.TestCase):
             "has twice: b",
         ]
         self.assertEqual(found, expected)
+
+
+class OwnConfiguration(unittest.TestCase):
+    """What a program has in its own configuration. Genode skips words, this does not."""
+
+    expected = rights.Expected(
+        "config",
+        {"a": "1"},
+        (rights.Expected("size", {"n": rights.NUMBER}), rights.Expected("x", {"name": "y"})),
+    )
+
+    def differences(self, text):
+        return rights.differences(self.expected, hid.read(text + "\n-\n"))
+
+    def test_r1_as_it_should(self):
+        self.assertEqual(self.differences("config | a: 1\n+ size | n: 7\n+ x y"), [])
+        self.assertEqual(self.differences("config | a: 1\n+ x y\n+ size | n: 8"), [])
+
+    def test_r1_everything_else_is_red(self):
+        good = "config | a: 1\n+ size | n: 7\n+ x y"
+        for old, new in (
+            ("a: 1", "a: 2"),
+            ("a: 1", "a: 1 | b: 1"),
+            (" | a: 1", ""),
+            ("n: 7", "n: 7x"),
+            ("n: 7", "m: 7"),
+            ("n: 7", "n: 7 | o: 7"),
+            ("+ x y", "+ x z"),
+            ("+ x y", "+ x y\n+ x y"),
+            ("+ x y", "+ x y\n  + z"),
+            ("+ x y", "+ x y\n  : text"),
+            ("\n+ x y", ""),
+        ):
+            self.assertIn(old, good)
+            self.assertTrue(self.differences(good.replace(old, new)), new)
+
+    def test_r1_a_setting_in_the_map_must_be_there_and_be_used(self):
+        settings = rights.Settings({("a", "b", ""): "1", ("a", "c", ""): "2"})
+        self.assertEqual(settings.take("a", "b"), "1")
+        self.assertEqual(settings.unused(), ["has a setting that nobody looks at: a c "])
+        with self.assertRaises(ValueError):
+            settings.take("a", "d")
+
+    def test_r1_a_program_that_nobody_has_thought_of(self):
+        rights_map = rights.read_map(MAP)
+        with self.assertRaises(ValueError):
+            rights.own_config("new", rights_map, rights.Settings(rights_map.settings))
+
+
+class SmallChanges(unittest.TestCase):
+    """The test that changes every word must itself notice what is not noticed."""
+
+    OUTER = "config\n+ start disk | ram: 1M\n    + policy | block_size: 512 | label: a\n-\n"
+
+    def unnoticed(self, check):
+        texts = {
+            "outer": self.OUTER,
+            "inner": "-",
+            "map": "| Program | Filer |\n|---|---|\n| a | `b` |",
+        }
+        return planted.unnoticed(texts, lambda wrong: check(texts, wrong))
+
+    def test_every_word_and_every_cell_is_changed(self):
+        tried = []
+        self.unnoticed(lambda texts, wrong: tried.append(wrong))
+        outer = {wrong["outer"] for wrong in tried}
+        for old, new in (
+            ("ram: 1M", "ram: 2M"),
+            ("ram: 1M", "ramq: 1M"),
+            ("label: a", "label: ax"),
+            ("label: a", "label: a | odd: 1"),
+            (" | label: a", ""),
+            ("block_size: 512", "block_size: 513"),
+            ("+ start disk | ram: 1M\n", ""),
+        ):
+            self.assertIn(self.OUTER.replace(old, new), outer)
+        cells = {wrong["map"].splitlines()[-1] for wrong in tried}
+        self.assertLessEqual({"| ax | `b` |", "| a | `bx` |", "|---|---|"}, cells)
+
+    def test_what_is_not_noticed_is_said(self):
+        def check(texts, wrong):
+            if "513" in wrong["outer"]:
+                return []  # the one that has no meaning
+            return ["red"] * (wrong != texts and "ram: 2M" not in wrong["outer"])
+
+        problems, number = self.unnoticed(check)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("not noticed, outer: another ram", problems[0])
+        self.assertGreater(number, 20)
+        # and the list of what has no meaning must be right
+        problems, _ = self.unnoticed(lambda texts, wrong: ["red"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("is not without meaning, outer: another block_size", problems[0])
 
 
 class Planted(unittest.TestCase):

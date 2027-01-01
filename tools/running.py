@@ -11,16 +11,18 @@ import re
 from typing import NamedTuple
 
 import hid
-from rights import DESK, around, compare, offered, read_map, routes_inside, routes_outside
+from rights import around, compare, offered, read_map, routes_inside, routes_outside, strange
 
 AROUND = "init -> system"  # what is around both inits when they are recorded
 
-# These give somebody the user's files, and the map has one row for each. Nobody may have a
-# second session, not even the one in that row.
-ONE_SESSION = {"documents", "disk", "broker"}
-
 # When a program is started again, the one who answered it has the old session for a moment.
 CLOSING = {"CLOSING", "CLOSED"}
+
+# Every word that can be in a report. A new one is red until somebody has read what it means.
+CHILD = ("name", "binary", "state", "exited", "skipped_heartbeats")
+KINDS = ("ram", "caps", "requested", "provided")
+QUOTA = ("assigned", "requested", "quota", "used", "avail")
+SESSION = ("name", "state", "label", "ram", "caps")
 
 
 class Session(NamedTuple):
@@ -29,6 +31,21 @@ class Session(NamedTuple):
     told: str  # the name that the one who answers was told
     arguments: str
     state: str  # "OK" when it can be used
+
+
+def odd_words(child):
+    """Return the words about a program in a report that nobody here looks at."""
+    found = strange(child, CHILD, KINDS)
+    for kind in KINDS:
+        for node in child.all(kind):
+            if kind in ("ram", "caps"):
+                found += strange(node, QUOTA)
+                continue
+            found += strange(node, (), ("session",))
+            for session in node.children:
+                found += strange(session, SESSION, ("args",))
+                found += [word for args in session.children for word in args.attributes]
+    return found
 
 
 def _sessions(child, kind):
@@ -92,7 +109,7 @@ def may_ask(routes, server, session):
 def check_child(child, routes, files, limit, offers, last):
     """Return (problems, [(route, session)]) for one program in a report."""
     name = child.get("name")
-    problems, used = [], []
+    problems, used = ["cannot judge " + word for word in odd_words(child)], []
     if child.get("binary") != files[0]:
         problems.append("is the program " + str(child.get("binary")))
     if last and ({"state", "exited"} & set(child.attributes)):
@@ -127,6 +144,11 @@ def check_child(child, routes, files, limit, offers, last):
         if last and session.state != "OK":
             problems.append("still waits for {} {!r}".format(service, session.asked))
         used.append((rules[0], session))
+    for route, most in routes.items():
+        here = [s for found, s in used if found == route and s.state not in CLOSING]
+        if most is not None and (len(here) > most or last and here and len(here) < most):
+            text = "has {} sessions at once, and the map says {}: {}"
+            problems.append(text.format(len(here), most, route))
     if last:
         unused = set(routes) - {route for route, _ in used}
         problems += ["does not use what the map says: {}".format(x) for x in sorted(unused)]
@@ -147,7 +169,7 @@ def check_report(text, routes, rights_map, part, last):
         name = child.get("name")
         if name not in routes:
             continue
-        files = {**part.files, **DESK.files}[name]
+        files = part.files[name]
         offers = offered(rights_map, name)
         found, used = check_child(
             child, routes[name], files, part.limits.get(name), offers, last
@@ -158,20 +180,17 @@ def check_report(text, routes, rights_map, part, last):
     for child in top.children:
         name = child.get("name")
         wanted = [(s.service, s.told) for to, s in asked if to == name]
-        given = []
         for session in _sessions(child, "provided"):
             one = (session.service, session.told)
             closing = session.state in CLOSING
-            if not closing:
-                given.append(one)
             if one in wanted and not closing:
                 wanted.remove(one)
             elif not (closing and may_ask(routes, name, session)):
                 problems.append(
                     "{}: answers somebody that may not ask it: {}".format(name, one)
                 )
-        if name in ONE_SESSION and (len(given) > 1 or last and not given):
-            problems.append("{}: has {} sessions, not one".format(name, len(given)))
+        if last and wanted:
+            problems.append("{}: does not answer {}".format(name, wanted))
 
     for to, session in asked:
         if to == "documents" and "writeable=0" not in re.split(r"[ ,]+", session.arguments):
@@ -208,9 +227,9 @@ def check_threads(text, rights_map, cores, last):
     for right in inside.rights:
         if right.service == "CPU":  # a helper, which is under the same limits
             program = "inner -> " + right.program
-            limits["{} -> {}".format(program, right.name)] = limits[program]
+            limits["{} -> {}".format(program, right.asks)] = limits[program]
     limits.update(outside.limits, inner=inside.limits["inner"])
-    everything = set(limits) | set(DESK.files)
+    everything = set(limits) | set(rights_map.tests.files)
     problems += compare(
         "the kernel runs", everything if last else everything & set(places), places
     )

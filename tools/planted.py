@@ -1,11 +1,19 @@
-"""Planted errors, one or more for each thing that the rule check is to see.
+"""Errors that the rule check must find. There are two kinds.
 
-They are put in the real configuration and in Genode's real report, never in something that
-was written to be judged. A planted error counts only if it could be put in at exactly one
-place, and if the check is red for the reason that is given here.
+Planted errors, one or more for each thing that the check is to see. They are put in the real
+configuration and in Genode's real report, never in something that was written to be judged. A
+planted error counts only if it could be put in at exactly one place, and if the check is red
+for the reason that is given here.
+
+Small changes, one for each word in the configuration and for each cell in the map. Nobody
+has chosen them, so they also find what nobody thought of. Those that say nothing about who
+gets what are listed here, and the list must be exactly right.
 """
 
+import re
 from typing import NamedTuple
+
+import rights
 
 
 class Error(NamedTuple):
@@ -59,15 +67,15 @@ CONFIGURATION = [
         "    + service File_system | label: documents -> / | + parent | label: broker -> /\n",
         "", ("broker:", "less than the map says", "File_system")),
     Error("the folder can be changed", "outer", "documents", "ram: 16M | writeable: no",
-        "ram: 16M | writeable: yes", ("documents:", "only for reading")),
+        "ram: 16M | writeable: yes", ("documents:", "more", "writeable: yes")),
     Error("nobody says that the folder is only for reading", "outer", "documents",
-        "ram: 16M | writeable: no", "ram: 16M", ("documents:", "only for reading")),
+        "ram: 16M | writeable: no", "ram: 16M", ("documents:", "less", "writeable: no")),
     Error("broker may change the folder", "outer", "documents", "root: /",
-        "root: / | writeable: yes", ("documents:", "lets in")),
+        "root: / | writeable: yes", ("documents:", "more", "policy")),
     Error("the file server lets in everybody", "outer", "documents", "+ policy |",
-        "+ default-policy | root: /\n    + policy |", ("documents:", "lets in")),
+        "+ default-policy | root: /\n    + policy |", ("documents:", "more", "default-policy")),
     Error("the disk can be changed", "outer", "disk", "writeable: no", "writeable: yes",
-        ("disk:", "lets in")),
+        ("disk:", "more", "writeable: yes")),
     # the clock
     Error("broker has the clock of another program", "inner", "broker",
         "Timer | + parent | label: broker", "Timer | + parent | label: viewer",
@@ -121,7 +129,8 @@ CONFIGURATION = [
         "service ROM | label_last: folder.raw | + parent", "more than the map says",
         "folder.raw"),
     Error("one more program around inner", "outer", "", "\n+ start disk |",
-        "\n+ start spy | caps: 100 | ram: 1M\n  + route | + service Block | + child disk\n+ start disk |",
+        "\n+ start spy | caps: 100 | ram: 1M\n  + route | + service Block | + child disk"
+        "\n+ start disk |",
         ("starts more than the map says", "spy")),
     Error("one more program in inner", "inner", "", "\n+ start viewer_font |",
         "\n+ start spy | caps: 100 | ram: 1M\n+ start viewer_font |",
@@ -136,9 +145,9 @@ CONFIGURATION = [
     Error("broker is watched but never started again", "inner", "broker",
         "restart_after_skipped: 2", "restart_after_skiped: 2", ("broker:", "is watched")),
     Error("inner never asks", "inner", "", "+ heartbeat | rate_ms: 100\n", "",
-        ("alive every 100 ms",)),
+        ("are alive as []",)),
     Error("inner seldom asks", "inner", "", "rate_ms: 100\n", "rate_ms: 1000\n",
-        ("alive every 100 ms",)),
+        ("are alive as", "1000")),
     # one processor for the viewer (BR203)
     Error("viewer is not locked", "inner", "viewer", "  + affinity | xpos: 63 | ypos: 1\n", "",
         ("viewer:", "not locked")),
@@ -154,9 +163,10 @@ CONFIGURATION = [
     Error("viewer has both rows", "inner", "viewer", "xpos: 63 | ypos: 1", "xpos: 63",
         ("viewer:", "not locked to just the last")),
     Error("the map of processors has one row", "inner", "", "width: 64 | height: 2",
-        "width: 64 | height: 1", ("two rows",)),
+        "width: 64 | height: 1", ("has the processors", "'h': 1")),
     Error("there is no map of processors", "inner", "",
-        "+ affinity-space | width: 64 | height: 2\n", "", ("two rows",)),
+        "+ affinity-space | width: 64 | height: 2\n", "",
+        ("has the processors as they are",)),
     # processor time
     Error("viewer has as much time as the others", "inner", "viewer", " | priority: -1", "",
         ("viewer:", "priority")),
@@ -167,23 +177,29 @@ CONFIGURATION = [
     # fonts
     Error("the font server has another file", "inner", "viewer_font",
         "      + rom VeraMono.ttf\n", "      + rom VeraMono.ttf\n      + rom viewer\n",
-        ("viewer_font:", "something else than fonts")),
+        ("viewer_font:", "more", "rom | name: viewer")),
     Error("the font server has another file system", "inner", "viewer_font",
         "      + rom VeraMono.ttf\n", "      + rom VeraMono.ttf\n      + fs\n",
-        ("viewer_font:", "something else than fonts")),
+        ("viewer_font:", "more than the map says: fs")),
     Error("the fonts can be changed", "inner", "viewer_font", "root: /font",
-        "root: /font | writeable: yes", ("viewer_font:", "lets in")),
+        "root: /font | writeable: yes", ("viewer_font:", "more", "writeable: yes")),
     Error("the font server lets in broker", "inner", "viewer_font", "    + policy |",
         "    + policy | label_prefix: broker | root: /font\n    + policy |",
-        ("viewer_font:", "lets in")),
+        ("viewer_font:", "more", "label_prefix: broker")),
     # the screen
     Error("viewer gets the keys", "outer", "nitpicker", "focus: none", "focus: click",
-        ("nitpicker:", "keys")),
+        ("nitpicker:", "more", "focus: click")),
     Error("nobody says who gets the keys", "outer", "nitpicker", " | focus: none", "",
-        ("nitpicker:", "keys")),
+        ("nitpicker:", "less", "focus: none")),
+    Error("viewer's window is higher up", "outer", "nitpicker", "layer: 3", "layer: 1",
+        ("nitpicker:", "more", "layer: 1")),
+    Error("somebody more takes pictures of the screen", "outer", "nitpicker",
+        "+ capture | + default-policy",
+        "+ capture | + default-policy | + policy | label: inner -> viewer",
+        ("nitpicker:", "more", "policy")),
     Error("everybody gets a window", "outer", "nitpicker", "    + policy |",
         "    + default-policy | domain: viewer\n    + policy |",
-        ("nitpicker:", "cannot judge")),
+        ("nitpicker:", "more", "default-policy")),
     # what Genode skips
     Error("a word that is spelled wrong", "inner", "viewer", "Gui | + parent | label: viewer",
         "Gui | + parent | lable: viewer", ("viewer:", "cannot judge")),
@@ -191,22 +207,30 @@ CONFIGURATION = [
         ("switched off",)),
     Error("viewer manages the computer", "inner", "viewer", "ram: 12M",
         "ram: 12M | managing_system: yes", ("viewer:", "cannot judge", "managing_system")),
+    Error("broker has a setting that is not in the map", "inner", "broker",
+        "take_back_after_ms: 0", "take_back_after_ms: 0 | trust: all",
+        ("broker:", "trust: all", "the map says")),
     # the map itself
     Error("a right is not in the map", "map", "",
-        "| viewer | Timer | viewer | timer | Klocka | Dialogbiblioteket | P2 |\n", "",
-        ("viewer:", "more than the map says", "Timer")),
-    Error("a right is only in the map", "map", "", "| broker | Timer | broker | timer |",
-        "| broker | Gui | broker | nitpicker | x | x | P2 |\n| broker | Timer | broker | timer |",
-        ("broker:", "less than the map says", "Gui")),
-    Error("a right is for a later step", "map", "",
-        "| viewer | Timer | viewer | timer | Klocka | Dialogbiblioteket | P2 |",
-        "| viewer | Timer | viewer | timer | Klocka | Dialogbiblioteket | P3 |",
-        ("viewer:", "more than the map says", "Timer")),
+        "| broker | Timer | allt | timer | 1 | Klocka | Ta tillbaka i tid |\n", "",
+        ("broker:", "more than the map says", "Timer")),
+    Error("a right is only in the map", "map", "", "| broker | Timer |",
+        "| broker | PD | `helper` | kärnan | 1 | x | x |\n| broker | Timer |",
+        ("broker:", "less than the map says", "helper")),
+    Error("the map gives viewer a picture of the screen", "map", "", "| broker | Timer |",
+        "| viewer | Capture | allt | nitpicker | 1 | x | x |\n| broker | Timer |",
+        ("other services than it says", "Capture")),
+    Error("the map has a setting that is not there", "map", "", "| disk | `writeable` |",
+        "| disk | `secret` | yes | x |\n| disk | `writeable` |",
+        ("nobody looks at", "disk secret")),
+    Error("the map does not say who gets the keys", "map", "",
+        "| nitpicker | `focus` för viewer |", "| nitpicker | `foucs` för viewer |",
+        ("does not say", "focus")),
     Error("the map has another limit", "map", "", "| broker | 3M | 120 |",
         "| broker | 2M | 120 |", ("broker:", "ram", "2M")),
     Error("a table in the map has another heading", "map", "",
         "| Program | Filer |\n|---|---|\n| viewer", "| Program | Fil |\n|---|---|\n| viewer",
-        ("two tables of each kind",)),
+        ("unknown heading",)),
 ]
 
 SESSION = '    + session {} | state: OK | label: {} | + args | : writeable=0, label="{}"\n'
@@ -243,9 +267,20 @@ RUNNING = [
         ("viewer:", "does not use what the map says", "Gui")),
     Error("viewer waits for its window", "inner", "viewer", "session Gui | state: OK",
         "session Gui | state: CREATING", ("viewer:", "still waits for Gui")),
+    asks("viewer has one more window", "inner", "viewer", "Gui", "viewer", "viewer -> spy",
+        "has 2 sessions at once", "Gui"),
+    asks("viewer has one more clock", "inner", "viewer", "Timer", "viewer", "viewer ->",
+        "has 5 sessions at once", "Timer"),
+    Error("a word that nobody has read what it means", "inner", "viewer", "binary: viewer",
+        "binary: viewer | managing: yes", ("viewer:", "cannot judge managing")),
     # the file system
     gives("somebody else reads the folder", "outer", "documents", "File_system",
-        "inner -> broker -> /", "inner -> broker -> /", "has 2 sessions"),
+        "inner -> broker -> /", "inner -> broker -> /", "may not ask it"),
+    asks("broker opens the folder twice", "inner", "broker", "File_system", "broker -> /",
+        "broker -> documents -> /", "has 2 sessions at once", "File_system"),
+    Error("nobody answers about the folder", "outer", "documents",
+        "+ session File_system | state: OK", "+ session File_system | state: CLOSING",
+        ("documents:", "does not answer")),
     asks("viewer reaches the folder", "inner", "viewer", "File_system", "broker -> /",
         "viewer -> documents -> /", "more than the map says", "File_system"),
     Error("broker may change the folder", "outer", "inner", "writeable=0", "writeable=1",
@@ -265,7 +300,7 @@ RUNNING = [
     gives("broker lends to somebody else", "inner", "broker", "ROM", "viewer_font",
         "viewer_font -> file", "may not ask it", "viewer_font"),
     gives("broker lends twice", "inner", "broker", "ROM", "viewer", "viewer -> file",
-        "has 2 sessions"),
+        "may not ask it"),
     Error("broker is another program", "inner", "broker", "binary: broker", "binary: viewer",
         ("broker:", "is the program")),
     # quotas
@@ -340,3 +375,120 @@ def missed(errors, texts, check):
         if not any(all(word in problem for word in error.reason) for problem in found):
             problems.append("missed {!r}, found {}".format(error.what, found))
     return problems
+
+
+# --- A small change of every word --------------------------------------------
+
+# Values that say nothing about who gets what, as (program, how the line starts, word). The
+# program "desk" is only in the tests, and its configuration is what the user does.
+WITHOUT_MEANING = {
+    ("documents", "+ vfs | + rump", "ram"),
+    ("disk", "+ policy", "block_size"),
+    ("viewer_font", "+ dir", "size_px"),
+    ("viewer_font", "+ dir", "cache"),
+    ("nitpicker", "+ background", "color"),
+    ("desk", "+ start", "ram"),
+    ("desk", "+ start", "caps"),
+}
+TEXT_IN_THE_MAP = {"Vad det ger", "Varför", "Underlag", "Vad det betyder"}
+
+WORD_AND_VALUE = re.compile(r"([a-z_]+): (\S[^|]*?)(?=\s*(?:\||$))")
+
+
+def _another(value):
+    """Return a value that is a little different, and has the same form if it is a number."""
+    number = re.fullmatch(r"(#0+|)(\d+)([KM]?)", value)
+    if number:
+        return number.group(1) + str(int(number.group(2)) + 1) + number.group(3)
+    return {"yes": "no", "no": "yes"}.get(value, value + "x")
+
+
+def _has_meaning(program, line, word):
+    return not any(
+        (program, word) == (p, w) and line.strip().startswith(start)
+        for p, start, w in WITHOUT_MEANING
+    )
+
+
+def changes_of_words(text):
+    """Yield (what, new text, if it has a meaning) for every word in a configuration."""
+    lines = text.split("\n")
+    program, scene = "", False  # scene: in the configuration of the test program
+    for n, line in enumerate(lines):
+        if not line.strip() or line == "-":
+            continue
+        start = re.match(r"\+ start (\S+)", line)
+        program = start.group(1) if start else program
+        scene = program == "desk" and (scene or line.startswith("  + config"))
+        scene = scene and not line.startswith("  + route")
+        if scene:
+            continue
+
+        def changed(what, *new, meaning=True):
+            whole = "\n".join([*lines[:n], *new, *lines[n + 1 :]])
+            return "{} in {!r}".format(what, line.strip()), whole, meaning
+
+        yield changed("without the line")
+        yield changed("the line twice", line, line)
+        yield changed("one more word", line + " | odd: 1")
+        for found in WORD_AND_VALUE.finditer(line):
+            word, value = found.groups()
+            before, after = line[: found.start()], line[found.end() :]
+            # a value without meaning may be another one, but the word must still be there
+            yield changed(
+                "another " + word,
+                "{}{}: {}{}".format(before, word, _another(value), after),
+                meaning=_has_meaning(program, line, word),
+            )
+            yield changed("misspelled " + word, before + word + "q: " + value + after)
+            rest = before.rstrip(" |") + " " + after.lstrip()
+            yield changed("without " + word, rest.rstrip())
+
+
+def changes_of_cells(text):
+    """Yield (what, new text) for every cell in the map that the check goes by."""
+    lines = text.split("\n")
+    # what nobody gets is not in any configuration. tools/test_rights.py looks after it
+    headers = {tuple(h) for kind, (h, _) in rights.TABLES.items() if kind != "forbidden"}
+    header = None
+    for n, line in enumerate(lines):
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if not line.startswith("|"):
+            header = None
+        elif header is None:
+            header = cells
+        elif tuple(header) in headers and not set(line) <= set("|-: "):
+
+            def changed(what, *new):
+                whole = "\n".join([*lines[:n], *new, *lines[n + 1 :]])
+                return "{} in {!r}".format(what, line[:60]), whole
+
+            yield changed("without the row")
+            yield changed("the row twice", line, line)
+            for k, cell in enumerate(cells):
+                names = [found.end(1) for found in re.finditer(r"`([^`]+)`", cell)]
+                others = [cell[:end] + "x" + cell[end:] for end in names] or [_another(cell)]
+                for other in others if header[k] not in TEXT_IN_THE_MAP else []:
+                    row = "| " + " | ".join([*cells[:k], other, *cells[k + 1 :]]) + " |"
+                    yield changed("another {}, {}".format(header[k], other[:40]), row)
+
+
+def unnoticed(texts, check):
+    """Make every small change, one at a time. Return (problems, how many they were).
+
+    'texts' is the map and both configurations, and what was recorded while they ran.
+
+    A change that has a meaning must make the check red, and one without must not.
+    """
+    changes = [
+        (where, *change)
+        for where in ("outer", "inner")
+        for change in changes_of_words(texts[where])
+    ]
+    changes += [("map", *change, True) for change in changes_of_cells(texts["map"])]
+    problems = []
+    for where, what, new, meaning in changes:
+        if bool(check({**texts, where: new})) != meaning:
+            text = "not noticed, {}: {}" if meaning else "is not without meaning, {}: {}"
+            problems.append(text.format(where, what))
+    return problems, len(changes)

@@ -14,9 +14,11 @@ import planted
 import rights
 import running
 import screen
+import window
 from lines import said
 
 RECORDER = "init -> recorder"
+INNER = "init -> system -> inner -> "
 
 
 def map_text():
@@ -33,8 +35,9 @@ def read(lines):
     ends = {"outer": "end report", "inner": "end report", "threads": "end threads"}
     recorded, problems = {"outer": [], "inner": [], "threads": []}, []
     kind, part = None, []
+    same = ["same " + name.partition(" ")[2] for name in kinds if name != "threads"]
     for line in lines:
-        if line.sender != RECORDER or line.text == "ready":
+        if line.sender != RECORDER or line.text in ("ready", *same):
             continue
         if kind is None and line.text in kinds:
             kind, part = kinds[line.text], []
@@ -53,13 +56,20 @@ def read(lines):
 
 
 def shown(lines, values):
-    """Return problems unless the viewer showed the file, so that the rights were used."""
+    """Return problems unless the viewer showed the file, so that the rights were used.
+
+    When the file is taken back there is only a row with a message, and no text is expected.
+    """
     found = screen.pictures(lines, "init -> system -> desk")
-    return [
-        "the viewer did not show the file"
-        for name, (first, expected) in values["EXPECTED"].items()
-        if name not in found or screen.read(found[name], first) != expected
-    ]
+    problems = []
+    for name, (first, expected) in values["EXPECTED"].items():
+        if name not in found:
+            problems.append("there is no picture " + name)
+        elif expected is None and screen.rows_with_text(found[name]) != [0]:
+            problems.append("the viewer still shows the file in the picture " + name)
+        elif expected is not None and screen.read(found[name], first) != expected:
+            problems.append("the viewer did not show the file in the picture " + name)
+    return problems
 
 
 def unseen(problems, reasons):
@@ -84,7 +94,7 @@ TWIN_RUNNING = [
     ("inner -> viewer:", "not on just the last processor"),
     ("inner -> viewer:", "priority"),
     ("inner: runs more", "spy"),
-    ("documents:", "has 2 sessions"),
+    ("inner:", "has 2 sessions at once", "File_system"),
 ]
 
 
@@ -95,6 +105,27 @@ def judge(lines, values):
     if values["TWIN"] == "yes":
         return problems + unseen(more, TWIN_RUNNING)
     return problems + more + shown(lines, values)
+
+
+def judge_taken_back(lines, values):
+    """Judge the same thing when the file is taken back while it is written down.
+
+    The viewer keeps its session, which has nothing in it any more. Nobody gets anything
+    instead. An init only reports when something has changed, and here that is the memory
+    that the broker got back. So there must be a report after that.
+    """
+    problems = judge(lines, values)
+    at = 0
+    for sender, text in (
+        (INNER + "broker", ": taken back"),
+        (INNER + "broker", ": freed"),
+        (RECORDER, " system -> inner -> state"),
+    ):
+        after = [i for i, x in enumerate(lines) if i >= at and x[0] == sender and text in x[1]]
+        if not after:
+            return problems + ["{} did not say {!r} in its turn".format(sender, text)]
+        at = after[0]
+    return problems
 
 
 def judge_configuration(texts, values):
@@ -111,8 +142,12 @@ def judge_configuration(texts, values):
 def check_configuration(texts, values):
     recorded = values["RECORD"] == "yes"
     words = genode.place_words()
+    # the only setting that a scenario may change, because the file is to be taken back in it
+    instead = {}
+    if values["TAKE_BACK"] != "0":
+        instead = {("broker", "take_back_after_ms", ""): values["TAKE_BACK"]}
     return rights.check_configuration(
-        texts["map"], texts["outer"], texts["inner"], words, recorded
+        texts["map"], texts["outer"], texts["inner"], words, recorded, instead
     )
 
 
@@ -134,36 +169,70 @@ def plant_all(texts, values, lines):
     problems = planted.missed(
         planted.CONFIGURATION, texts, lambda wrong: check_configuration(wrong, values)
     )
-    _, found = read(lines)
-    if not all(found.values()):
+    last, found = _recorded(texts, lines)
+    if not found:
         return problems + ["nothing was recorded to plant errors in"], ""
-
-    def check(wrong):
-        recorded = {kind: [wrong[kind]] for kind in found}
-        return running.check_running(wrong["map"], recorded, int(values["CORES"]))
-
-    last = {"map": texts["map"], **{kind: some[-1] for kind, some in found.items()}}
-    problems += planted.missed(planted.RUNNING, last, check)
+    problems += planted.missed(planted.RUNNING, last, lambda wrong: _check(wrong, values))
     note = "{} in the configuration and {} in what Genode reports, each one found"
     return problems, note.format(len(planted.CONFIGURATION), len(planted.RUNNING))
+
+
+def change_all(texts, values, lines):
+    """Make a small change of every word and of every cell. Return (problems, how many)."""
+    last, found = _recorded(texts, lines)
+    if not found:
+        return ["nothing was recorded to compare the map with"], ""
+
+    def check(wrong):
+        return check_configuration(wrong, values) or _check(
+            {**last, "map": wrong["map"]}, values
+        )
+
+    problems, number = planted.unnoticed(texts, check)
+    return problems, "{} words and cells, each one changed and noticed".format(number)
+
+
+def _recorded(texts, lines):
+    """Return the map with the last of each thing that was recorded, and if there was any."""
+    _, found = read(lines)
+    last = {kind: some[-1] for kind, some in found.items() if some}
+    return {"map": texts["map"], **last}, len(last) == len(found)
+
+
+def _check(texts, values):
+    recorded = {kind: [texts[kind]] for kind in ("outer", "inner", "threads")}
+    return running.check_running(texts["map"], recorded, int(values["CORES"]))
 
 
 def scenarios():
     """Return (name, run script, values, finished, judge). New secrets each time."""
 
+    last = secrets.token_hex(16)
+
     def system_done(lines):
         return said(lines, "init -> system -> desk", "done")
 
-    def system(**named):
-        last = secrets.token_hex(16)
+    def system(steps=("picture | name: only",), expected={"only": (0, last)}, **named):
         # Nothing changes after the picture, so the last report is written long before the end.
-        steps = ["picture | name: only", "wait | ms: 3000"]
-        expected = {"only": (0, last)}
+        steps = [*steps, "wait | ms: 3000"]
         page = screen.page(last.encode())
         return broker.together(page, steps, expected, CORES="2", RECORD="yes", **named)
 
+    taken_back = system(
+        ["picture | name: before", "picture | name: after | new: yes"],
+        {"before": (0, last), "after": (0, None)},
+        TAKE_BACK=str(window.TAKES_BACK_MS),
+    )
+
     return [
         ("rights as the map says, while it runs", "document", system(), system_done, judge),
+        (
+            "rights as the map says, when the file is taken back",
+            "document",
+            taken_back,
+            system_done,
+            judge_taken_back,
+        ),
         (
             "twin: more rights than the map says",
             "document",

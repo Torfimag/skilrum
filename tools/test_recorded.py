@@ -3,6 +3,7 @@
 import unittest
 
 import genode
+import hid
 import recorded
 import rights
 import running
@@ -39,6 +40,10 @@ class Read(unittest.TestCase):
         )
         self.assertEqual(recorded.read(lines), ([], {"outer": [], "inner": [], "threads": []}))
 
+    def test_a_report_that_says_the_same_is_not_a_new_one(self):
+        lines = log("same system -> state", "same system -> inner -> state")
+        self.assertEqual(recorded.read(lines), ([], {"outer": [], "inner": [], "threads": []}))
+
     def test_what_is_not_finished_does_not_count(self):
         problems, found = recorded.read(log("report system -> state", "| state"))
         self.assertEqual((problems, found["outer"]), ([], []))
@@ -57,6 +62,28 @@ class Twin(unittest.TestCase):
         said = ["a: viewer: has ram ['13M']", "b: spy"]
         self.assertEqual(recorded.unseen(said, [("viewer:", "13M"), ("spy",)]), [])
         self.assertEqual(len(recorded.unseen(said, [("viewer:", "spy"), ("other",)])), 2)
+
+
+class TakenBack(unittest.TestCase):
+    """There must be a report after the file was taken back. What is in it is judged apart."""
+
+    LINES = (
+        ("init -> system -> inner -> broker", "viewer 1, request 1: taken back"),
+        ("init -> system -> inner -> broker", "viewer 1, request 1: freed after 501 ms"),
+        ("init -> recorder", "same system -> inner -> state"),
+    )
+
+    def judge(self, *lines):
+        values = {"EXPECTED": {}, "TWIN": "no", "CORES": "2"}
+        found = recorded.judge_taken_back(
+            [x for sender, text in lines for x in log(text, sender=sender)], values
+        )
+        return [problem for problem in found if "in its turn" in problem]
+
+    def test_r1_a_report_after_the_memory_was_freed(self):
+        self.assertEqual(self.judge(*self.LINES), [])
+        for wrong in (self.LINES[1:], self.LINES[:2], self.LINES[2:] + self.LINES[:2]):
+            self.assertEqual(len(self.judge(*wrong)), 1)
 
 
 class Running(unittest.TestCase):
@@ -124,6 +151,39 @@ class Sessions(unittest.TestCase):
         self.assertTrue(self.judge("OK"))  # nobody has asked for it
         self.assertTrue(self.judge("CLOSING", told="spy", asked="spy -> file"))
         self.assertTrue(self.judge("CLOSING", told="viewer", asked="viewer -> other"))
+
+    def test_r1_how_many_sessions_at_once(self):
+        rights_map = rights.read_map(MAP)
+        routes = rights.routes_inside(rights_map.inside)["broker"]
+        line = (
+            '    + session Timer | state: {} | label: broker | + args | : label="broker ->"\n'
+        )
+
+        def judge(*states, last=False):
+            text = "state\n+ child broker | binary: broker\n  + requested\n"
+            child = hid.read(text + "".join(map(line.format, states)) + "-\n").children[0]
+            limits = rights_map.inside.limits["broker"]
+            problems, _ = running.check_child(child, routes, ("broker",), limits, {"ROM"}, last)
+            return [problem for problem in problems if "sessions at once" in problem]
+
+        self.assertEqual(judge("OK"), [])
+        self.assertTrue(judge("OK", "OK"))
+        self.assertEqual(judge("OK", "CLOSING"), [])  # just when it is started again
+
+    def test_r1_words_that_nobody_has_read_what_they_mean(self):
+        good = "state\n+ child x | binary: x\n  + requested\n"
+        good += "    + session A | state: OK | + args | : a\n-\n"
+        self.assertEqual(running.odd_words(hid.read(good).children[0]), [])
+        for old, new in (
+            ("binary: x", "binary: x | odd: 1"),
+            ("+ requested", "+ requested | odd: 1"),
+            ("state: OK", "state: OK | odd: 1"),
+            ("+ args", "+ args | odd: 1"),
+            ("+ session A", "+ odd"),
+        ):
+            self.assertTrue(
+                running.odd_words(hid.read(good.replace(old, new)).children[0]), new
+            )
 
 
 class Threads(unittest.TestCase):

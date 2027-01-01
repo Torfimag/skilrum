@@ -749,3 +749,4 @@ def steps(folder):
 
         if judge is recorded.judge and values["TWIN"] == "no" and not problems:
             yield ("planted errors", *recorded.plant_all(texts, values, parse(log)), {})
+            yield ("small changes", *recorded.change_all(texts, values, parse(log)), {})

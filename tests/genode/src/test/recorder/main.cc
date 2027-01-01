@@ -1,16 +1,17 @@
 /*
  * Test program that writes down what Genode says about the programs that run.
  *
- * It writes two things in the log, for tools/rights.py to read:
+ * It writes this in the log, for tools/rights.py to read:
  *
  *   report L / | ... / end report        what an init reports about its programs. L says
  *                                        which init. Each line of the report comes after
  *                                        "| ".
+ *   same L                               the report says what the last one said
  *   threads / thread ... / end threads   where the kernel has put every thread that there
  *                                        is, and with what priority
  *
  * An init reports again every second, because the numbers for used memory have changed.
- * Only a report where something else has changed is written. The threads are looked at
+ * Only a report where something else has changed is written in full. The threads are looked at
  * every time that a report comes, and written when they are not as the last time.
  *
  * Rights: LOG, TRACE (sees every thread in the computer).
@@ -154,7 +155,9 @@ struct Recorder::Session_component : Rpc_object<Report::Session>
 			_for_each_line([&] (char const *line, size_t length) {
 				log("| ", Cstring(line, length)); });
 			log("end report");
-		}
+		} else
+			log("same ", _name);
+
 		_threads.write_if_changed();
 	}
 
