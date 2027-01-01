@@ -23,6 +23,10 @@ NOT_BUILT = {
     "3": "Layer 3 (real computer) is not built yet. It is planned for P4.4.",
 }
 
+# Steps that say how much they tried, also when they are green.
+WITH_A_NUMBER = ("rule coverage", "manual", "mutations", "fuzzing")
+WITH_A_NUMBER += ("planted errors", "small changes")
+
 RULE_ROW = re.compile(r"^\|\s*\**R(\d+)\**\s*\|.*\|\s*(?:P\d–)?(P\d)\s*\|\s*$")
 RULE_COUNT = re.compile(r"^Antal regler: (\d+)$", re.MULTILINE)
 RULE_TEST = re.compile(r"\bfn\s+(r(\d+)_\w+)")
@@ -230,7 +234,7 @@ def main(arguments):
                 print("       - " + problem)
             for line in output.strip().splitlines()[-25:]:
                 print("       | " + line)
-        elif step.startswith(("rule coverage", "manual", "mutations", "fuzzing", "planted errors")):
+        elif step.startswith(WITH_A_NUMBER):
             print("       " + output)
         report["steps"].append({"step": step, "problems": problems, "sha256": hashes})
 
