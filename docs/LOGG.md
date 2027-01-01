@@ -4,8 +4,8 @@
 
 *Högst tre i Nästa och högst en i Pågår.*
 
-- **Pågår:** P2.2, visaren i ett fönster. Klar, väntar på att läsas och slås ihop
-- **Nästa:** P2.3, en enkel förmedlare · F3, kontrollera datorn när den kommer. P0.1 med Goa och P0.2 väntar på den
+- **Pågår:** P2.3, en enkel förmedlare. Klar, väntar på att läsas och slås ihop
+- **Nästa:** P2.4, första regelkontrollen · provet till BR197, hur filväljaren ritar · F3, kontrollera datorn när den kommer. P0.1 med Goa och P0.2 väntar på den
 
 ## Pass
 
@@ -13,6 +13,8 @@
 
 | Datum | Klart | Nästa |
 |---|---|---|
+| 2026-12-31 | P2.3, efter din läsning: förmedlaren är härdad. **Ett riktigt fel rättat:** en gammal klocka kunde ta tillbaka nästa fil i samma ögonblick som den lånades ut. `lender` kunde inte visa det, eftersom det aldrig väntar mitt i en kopiering. Nytt: egen klocka som väcker väntan på filservern, svaret måste gälla rätt fråga, filen jämförs igen efter läsningen, två order till kontrolleras och en okänd order stannar. Åtta nya scenarier, alla röda mot den gamla koden. Elva nya inlagda fel, tio fångade. Manualen har en lista över allt som kan gå fel, i två sorter | Läsa ändringen och slå ihop, sedan P2.4 |
+| 2026-12-31 | P2.3: förmedlaren, `components/src/broker`, läser en förbestämd fil ur ett eget filsystem på en ext2-avbild och lånar ut en kopia. Vilka filer som får lånas ut avgörs i Rust (`logic/src/file.rs`). Länkar, mappar, rör, tomma filer och filer över 1 MB nekas, och en filserver som ljuger eller tystnar ger ingen halv kopia. Den riktiga visaren och den riktiga förmedlaren går tillsammans. Visaren är låst till den sista processorn (BR203), även med två per kärna. Återtagandet tar 502–504 ms, även mot 64 trådar. 37 nya scenarier. 34 inlagda fel: 33 fångas, varav två först när testerna skärpts. Ett syns bara på långsamma datorer. Kvar i den riktiga förmedlaren: krasch med en fil utlånad (P3.4) | Läsa och slå ihop, sedan P2.4 |
 | 2026-12-30 | P2.2: visaren, `components/src/viewer`, visar en textfil i ett fönster på Genodes egen kärna. Textlogiken är i Rust (`text/`), för sig, så att den betrodda logiken är oförändrad byte för byte. Den klarar nej, en kopia som ljuger om sin längd, en fil på 1 MB och att filen tas tillbaka. R19 håller: inga tangenter. Men då når inte heller klick och hjul visaren, tvärtemot vad vi läst oss till, så man bläddrar genom att peka. Elva nya scenarier, där texten läses ur bilden av skärmen. Tolv inlagda fel: tio fångas, varav ett först när testet skärpts, och två gav ingen synlig skillnad. Första sidan i manualen | Läsa och slå ihop, sedan P2.3 |
 | 2026-12-30 | P2.1, efter dina svar: mappen är ett eget filsystem, som en avbild i en fil (BR198), och gränserna i kontraktet gäller (BR199). Två förberedelser för undermappar och domänbyte står i kontraktet 1.1: varje rad har en sort, och varje lista har ett nummer som följer med svaret. Bara text är ändrad, inget är byggt | Läsa och slå ihop, sedan P2.2 |
 | 2026-12-30 | P2.1, efter din läsning: R2 ändrad (BR196), försegling beslutad (BR195). Kartan 1.1 säger vad den omfattar. Nytt: `docs/kontrakt.md`, om filer, meddelanden, omstart, resurser och logg. Provat: visare som tar all processortid, avslutar sig och kraschar, och länkar på en ext2-disk. Rättat i kartan: en mapp i ett större filsystem är ingen säker gräns | Svara på BR198 och BR199, sedan P2.2 |

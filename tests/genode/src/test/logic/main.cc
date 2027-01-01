@@ -74,6 +74,18 @@ namespace {
 
 		log("time to let go: ", Logic::logic_time_to_let_go_ms(), " ms");
 	}
+
+	/* the two sizes that a number of 32 bits would confuse are last */
+	void files()
+	{
+		struct { unsigned ordinary; unsigned long size; } const files[] {
+			{ 1, 1 }, { 1, 1048576 }, { 1, 1048577 }, { 1, 0 }, { 0, 1 },
+			{ 1, 1ul << 32 }, { 1, (1ul << 32) + 1 } };
+
+		for (auto const &f : files)
+			log("file ", f.ordinary, " ", f.size, " answer ",
+			    unsigned(Logic::logic_judge_file(f.ordinary, f.size)));
+	}
 }
 
 
@@ -88,5 +100,6 @@ void Component::construct(Genode::Env &)
 	show<  12>("ett alldeles f\u00f6r l\u00e5ngt namn.txt");
 	show<   2>("abc");
 	events();
+	files();
 	log("done");
 }

@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), no_std)]
 
+use logic::file::{self, Answer};
 use logic::loan::{Action, Event, Id, Loan, TIME_TO_LET_GO_MS};
 use logic::name::{self, Shown};
 
@@ -112,6 +113,19 @@ fn raw_step(loan: Loan, action: Action) -> RawStep {
 #[unsafe(no_mangle)]
 pub extern "C" fn logic_time_to_let_go_ms() -> u32 {
     TIME_TO_LET_GO_MS
+}
+
+/// See `logic::file::judge`. The answer is a `Logic::File` in `logic.h`. Any other
+/// number than 1 for `ordinary` means that it is not an ordinary file.
+// SAFETY: no other function in the program has this name.
+#[unsafe(no_mangle)]
+pub extern "C" fn logic_judge_file(ordinary: u32, size: u64) -> u32 {
+    match file::judge(ordinary == 1, size) {
+        Answer::Lend => 0,
+        Answer::NotAFile => 1,
+        Answer::Empty => 2,
+        Answer::TooBig => 3,
+    }
 }
 
 /// See `logic::name::show`. Shows nothing if a pointer is null.

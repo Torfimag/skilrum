@@ -34,7 +34,12 @@ LOGIC = ROOT / "build" / "logic"
 OBJECTS = {
     "logic.o": (
         "boundary",
-        ["logic_loan_step", "logic_time_to_let_go_ms", "logic_show_name"],
+        [
+            "logic_loan_step",
+            "logic_time_to_let_go_ms",
+            "logic_judge_file",
+            "logic_show_name",
+        ],
     ),
     "text.o": ("boundary-text", ["text_open", "text_row", "text_up", "text_down"]),
 }
@@ -57,6 +62,13 @@ WINDOW_PARTS = {
     "bin/x86_64/zlib": "2026-11-14",
 }
 
+# What the folder with the user's files needs, besides the file server "vfs" and the C
+# library above: one part that makes a disk of a disk image, and one that reads ext2.
+FOLDER_PARTS = {
+    "bin/x86_64/vfs_block": "2026-12-10",
+    "bin/x86_64/vfs_rump": "2026-12-10",
+}
+
 FONTS = "raw/ttf-bitstream-vera-minimal"
 
 # Sculpt OS 26.10.2. Changing a version is a decision (BR111), not maintenance.
@@ -71,7 +83,9 @@ VERSIONS = {
     "src/sandbox": "2026-12-10",
     "src/vfs": "2026-12-10",
     "src/vfs_ttf": "2026-12-10",
+    "src/vfs_block": "2026-12-10",
     **WINDOW_PARTS,
+    **FOLDER_PARTS,
     "api/base": "2026-12-10",
     "api/base-hw": "2025-12-11",
     "api/os": "2026-12-08",
@@ -261,7 +275,7 @@ def boot_image(script, name, values):
     env = {name: value for name, value in values.items() if isinstance(value, str)}
     env["GENODE_BASE_HW_PC"] = VERSIONS["src/base-hw-pc"]
     env["GENODE_INIT"] = VERSIONS["src/init"]
-    folders = [name + "/" + VERSIONS[name] for name in [*WINDOW_PARTS, FONTS]]
+    folders = [name + "/" + VERSIONS[name] for name in [*WINDOW_PARTS, *FOLDER_PARTS, FONTS]]
     env["WINDOW_PARTS"] = " ".join(str(DEPOT / "genodelabs" / f) for f in folders)
     command = [TREE / "tool/run/run", "--genode-dir", TREE, "--name", name]
     command += ["--specs", "genode hw x86_64 64bit x86 pc", "--board", "pc"]

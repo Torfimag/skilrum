@@ -274,12 +274,16 @@ class Fonts(unittest.TestCase):
 class Values(unittest.TestCase):
     def test_the_limits_are_read_from_the_rights_map(self):
         rights_map = (genode.ROOT / "docs/rattighetskarta.md").read_text("utf-8")
-        self.assertEqual(set(window.limits(rights_map)), {"VIEWER_RAM", "VIEWER_CAPS"})
-        row = "| viewer | 5M | 70 | Lägst | x |\n| viewer_font | 1M | 2 | Lägst | x |"
+        for program, name in (("viewer", "VIEWER"), ("broker", "BROKER")):
+            found = window.limits(rights_map, program)
+            self.assertEqual(set(found), {name + "_RAM", name + "_CAPS"})
+        row = "| viewer | 5M | 70 | Lägst | Bara den sista | x |\n"
+        rows = row + "| viewer_font | 1M | 2 | Lägst | Alla | x |"
         expected = {"VIEWER_RAM": "5M", "VIEWER_CAPS": "70"}
-        self.assertEqual(window.limits(row), expected)
-        with self.assertRaises(ValueError):
-            window.limits(row.replace("Lägst", "Vanlig"))
+        self.assertEqual(window.limits(rows, "viewer"), expected)
+        for wrong in (("Lägst", "Vanlig"), ("Bara den sista", "Alla")):
+            with self.assertRaises(ValueError):
+                window.limits(rows.replace(*wrong), "viewer")
 
     def test_the_long_file_is_as_long_as_a_file_may_be(self):
         file = window.long_file(b"the end")

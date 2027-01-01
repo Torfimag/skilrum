@@ -85,6 +85,7 @@ I fönstret står samma ord, och `The file has been taken back.` när filen är 
 | Förmedlaren säger nej, eller har inga lediga platser | Fönstret säger *No file.* Visaren lever vidare |
 | Kopian ljuger om sin längd | Inget utanför kopian läses. Fönstret säger att filen inte gick att läsa |
 | Visaren släpper inte filen i tid | Kärnan stoppar den |
+| Visaren kraschar eller hänger sig | Den startas om efter drygt två sekunder och ber om en ny fil |
 | Minnet räcker inte | Inget fönster, och `requests resources` i loggen. Provat: 8 MB räcker nätt och jämnt, 7 MB inte. Kartan ger 12 |
 | Filen är 1 MB utan radslut | Bläddring uppåt kostar cirka 40 ms per steg, eftersom raderna räknas från filens början |
 
@@ -102,4 +103,6 @@ I fönstret står samma ord, och `The file has been taken back.` när filen är 
 | *no keys to the viewer*, med tvilling | R19: inga tangenter, även när användaren klickar i fönstret eller håller knappen nere |
 | *viewer tries to change the fonts*, med tvilling | Typsnittsservern går inte att ändra |
 
-**Inte provat:** riktig dator, Sculpts eget skrivbord, och visaren tillsammans med den riktiga förmedlaren, som byggs i P2.3.
+| *broker and viewer*, *broker takes the file back* | Samma sak med den riktiga förmedlaren, se `broker.md` |
+
+**Inte provat:** riktig dator och Sculpts eget skrivbord.

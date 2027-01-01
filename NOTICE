@@ -20,6 +20,12 @@ third_party/genode/archives/genodelabs/bin/x86_64/{libc,libpng,zlib}/
     https://depot.genode.org/genodelabs/src/libpng/2026-12-08.tar.xz
     https://depot.genode.org/genodelabs/src/zlib/2026-11-14.tar.xz
 
+third_party/genode/archives/genodelabs/bin/x86_64/vfs_rump/
+    Genode's build of the ext2 file system from NetBSD (its "rump kernel"), with
+    a part by Genode Labs. Used by the file server that reads the user's folder.
+    The licences are with the source, which is published at the same place:
+    https://depot.genode.org/genodelabs/src/vfs_rump/2026-12-10.tar.xz
+
 third_party/genode/archives/genodelabs/raw/ttf-bitstream-vera-minimal/
     The fonts Bitstream Vera Sans and Bitstream Vera Sans Mono, copyright 2003
     Bitstream, Inc. Under the Bitstream Vera licence, which is in the archive.

@@ -1,0 +1,78 @@
+# The file broker lends a file from a folder to a viewer that somebody has taken over.
+#
+# WAY and THREADS say what that viewer does.
+# NEXT     adds one more, which asks after a while.
+# LIE      has a program in the place of the folder, which says that TEXT is in the file.
+# LOCKED   "yes" gives the viewer one processor, "half" a whole core, which can be two,
+#          and "no" all of them.
+# WATCHED  has init start the viewer again if it does not answer.
+# FILES    lets the viewer reach the folder.
+# HELPER   puts the viewer inside a program in its place, like the helper "view" of the
+#          real one. Both start their helpers with the same code as init does.
+#
+# The last three have the value of the rights map, except in the twins.
+
+source [file dirname [info script]]/broker.inc
+
+set guard ""
+if {[given LOCKED]  == "yes"}  { append guard $last_processor }
+if {[given LOCKED]  == "half"} { append guard "
+  + affinity | xpos: 63 | ypos: 0 | width: 1 | height: 2" }
+if {[given WATCHED] == "yes"}  { append guard [watched 20] }
+
+set files ""
+if {[given FILES] == "yes"} { set files "
+    + service File_system | + parent | label: broker -> /" }
+
+# More memory and capabilities than the viewer has, so that it can do more harm.
+proc rogue { name way guard files } { return "
++ start $name | caps: 900 | ram: 12M | priority: -1
+  + binary test-rogue$guard
+  + config | way: $way | threads: [given THREADS]
+  + route[modules { ld.lib.so test-rogue }]
+    + service ROM | label: file | + child broker | label: $name$files
+    + service Timer | + parent | label: $name[own $name]" }
+
+set names { broker viewer }
+set viewer [rogue viewer [given WAY] $guard $files]
+if {[given HELPER] == "yes"} {
+	lappend names "viewer -> view"
+	set viewer "
++ start viewer | caps: 900 | ram: 12M | priority: -1
+  + binary init$guard
+  + config
+    + parent-provides
+      + service ROM
+      + service PD
+      + service CPU
+      + service LOG
+      + service Timer
+    + start view | caps: 500 | ram: 6M
+      + binary test-rogue
+      + config | way: [given WAY]
+      + route
+        + any-service | + parent
+  + route[modules { ld.lib.so init test-rogue }]
+    + service ROM | label: view -> file | + child broker | label: viewer
+    + service Timer | + parent | label: viewer[own viewer]
+    + service PD  | label: view | + parent
+    + service CPU | label: view | + parent
+    + service LOG | label: view | + parent" }
+
+set programs "[file_broker [given BROKER]]$viewer"
+if {[given NEXT] == "yes"} {
+	lappend names next
+	append programs [rogue next waits "" ""] }
+
+create_boot_directory
+install_window_parts
+
+if {[given LIE] == ""} {
+	install_file folder.raw [given FOLDER]
+	set folder [folder]
+} else {
+	set folder [liar [given LIE] [given TEXT]] }
+
+install_config "config[parent_provides][start_timer]$folder[inner $names $programs \
+	[list [given BROKER] test-rogue init] $folder_service]\n-\n"
+build_boot_image [list [given BROKER] test-rogue test-liar]

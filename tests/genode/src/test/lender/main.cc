@@ -370,10 +370,13 @@ struct Lender::Shell : Noncopyable
 				} });
 			_notified = id;
 			/*
-			 * This replaces a time that was set before. An old one that rings anyway
-			 * is about an old request, which the logic ignores. Do not discard it
-			 * when the copy is freed: that may be done by the clock itself, which
-			 * then waits for itself for ever.
+			 * This replaces a time that was set before. Do not discard it when the copy
+			 * is freed: that may be done by the clock itself, which then waits for
+			 * itself for ever.
+			 *
+			 * An old ring that is waiting for its turn right now would be taken for the
+			 * new one. Here that can hardly happen, because nothing waits in the middle
+			 * of an event. The real broker does wait there, and has 'Clock' for this.
 			 */
 			_time_up.schedule(Microseconds { Logic::logic_time_to_let_go_ms()*1000ull });
 			log(sent ? "notice sent" : "nobody to notify");

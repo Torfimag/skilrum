@@ -226,9 +226,31 @@ static void check_loan(uint8_t const *data, size_t size)
 }
 
 
+/*
+ * Files. The size is made of the first bytes, at any place in the number.
+ */
+
+static void check_file(uint8_t const *data)
+{
+	using Logic::File;
+
+	unsigned long const size     = (data[1] * 0x10001ul + data[2]) << data[0] % 48;
+	unsigned      const ordinary = data[0] >> 6;
+
+	File expected = File::MAY_BE_LENT;
+	if (size > 1048576) expected = File::TOO_BIG;
+	if (size == 0)      expected = File::EMPTY;
+	if (ordinary != 1)  expected = File::NOT_A_FILE;
+
+	CHECK(Logic::logic_judge_file(ordinary, size) == expected);
+}
+
+
 extern "C" int LLVMFuzzerTestOneInput(uint8_t const *data, size_t size)
 {
 	if (size < 3) return 0;
+
+	check_file(data);
 
 	if (data[0] & 1) {
 		check_loan(data + 1, size - 1);

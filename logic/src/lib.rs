@@ -8,5 +8,6 @@
 
 #![no_std]
 
+pub mod file;
 pub mod loan;
 pub mod name;
