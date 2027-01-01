@@ -19,13 +19,16 @@ AROUND = "init -> system"  # what is around both inits when they are recorded
 # second session, not even the one in that row.
 ONE_SESSION = {"documents", "disk", "broker"}
 
+# When a program is started again, the one who answered it has the old session for a moment.
+CLOSING = {"CLOSING", "CLOSED"}
+
 
 class Session(NamedTuple):
     service: str
     asked: str  # the name that the program asked with. Genode puts its own name first
     told: str  # the name that the one who answers was told
     arguments: str
-    ready: bool
+    state: str  # "OK" when it can be used
 
 
 def _sessions(child, kind):
@@ -40,7 +43,7 @@ def _sessions(child, kind):
                 asked.group(1).strip() if asked else "",
                 node.get("label", ""),
                 arguments,
-                node.get("state") == "OK",
+                node.get("state", ""),
             )
         )
     return found
@@ -72,6 +75,17 @@ def matches(route, program, service, asked):
     scoped = asked[len(begin) :].strip()
     return (
         scoped.startswith(route.name) if route.how == "label_prefix" else scoped == route.name
+    )
+
+
+def may_ask(routes, server, session):
+    """Say if any program has a rule that leads to this session with 'server'."""
+    return any(
+        route.to == server
+        and matches(route, program, session.service, session.asked)
+        and told(route, session.asked) == session.told
+        for program, some in routes.items()
+        for route in some
     )
 
 
@@ -110,7 +124,7 @@ def check_child(child, routes, files, limit, offers, last):
         if told(rules[0], asked) != session.told:
             text = "{} {!r} is told to {} as {!r}"
             problems.append(text.format(service, session.asked, rules[0].to, session.told))
-        if last and not session.ready:
+        if last and session.state != "OK":
             problems.append("still waits for {} {!r}".format(service, session.asked))
         used.append((rules[0], session))
     if last:
@@ -144,11 +158,15 @@ def check_report(text, routes, rights_map, part, last):
     for child in top.children:
         name = child.get("name")
         wanted = [(s.service, s.told) for to, s in asked if to == name]
-        given = [(s.service, s.told) for s in _sessions(child, "provided")]
-        for one in given:
-            if one in wanted:
+        given = []
+        for session in _sessions(child, "provided"):
+            one = (session.service, session.told)
+            closing = session.state in CLOSING
+            if not closing:
+                given.append(one)
+            if one in wanted and not closing:
                 wanted.remove(one)
-            else:
+            elif not (closing and may_ask(routes, name, session)):
                 problems.append(
                     "{}: answers somebody that may not ask it: {}".format(name, one)
                 )
@@ -163,18 +181,22 @@ def check_report(text, routes, rights_map, part, last):
 
 THREAD = re.compile(
     r"thread (?P<label>.*) \| .* \| at (?P<x>-?\d+) (?P<y>-?\d+) \| size (?P<w>\d+) (?P<h>\d+)"
-    r" \| priority (?P<priority>\d+) \| \w+"
+    r" \| priority (?P<priority>\d+) \| (?P<state>\w+)"
 )
 
 
-def check_threads(text, rights_map, cores):
-    """Return problems with where the kernel has put the threads, and with what priority."""
+def check_threads(text, rights_map, cores, last):
+    """Return problems with where the kernel has put the threads, and with what priority.
+
+    The kernel goes on listing the threads of a program that has been started again, as
+    dead and without a place. They cannot run, so they do not count.
+    """
     places, problems = {}, []
     for line in text.splitlines():
         match = THREAD.fullmatch(line)
         if not match:
             problems.append("cannot read: " + line)
-        elif match["label"].startswith(AROUND + " -> "):
+        elif match["label"].startswith(AROUND + " -> ") and match["state"] != "DEAD":
             label = match["label"][len(AROUND + " -> ") :]
             places.setdefault(label, []).append({k: int(match[k]) for k in "xywh"})
             places[label][-1]["priority"] = int(match["priority"])
@@ -188,7 +210,10 @@ def check_threads(text, rights_map, cores):
             program = "inner -> " + right.program
             limits["{} -> {}".format(program, right.name)] = limits[program]
     limits.update(outside.limits, inner=inside.limits["inner"])
-    problems += compare("the kernel runs", set(limits) | set(DESK.files), places)
+    everything = set(limits) | set(DESK.files)
+    problems += compare(
+        "the kernel runs", everything if last else everything & set(places), places
+    )
 
     usual = [
         p["priority"]
@@ -226,7 +251,7 @@ def check_running(map_text, recorded, cores):
         "inner": lambda text, last: check_report(
             text, routes_inside(inside), rights_map, inside, last
         ),
-        "threads": lambda text, last: check_threads(text, rights_map, cores) if last else [],
+        "threads": lambda text, last: check_threads(text, rights_map, cores, last),
     }
     problems = []
     for kind, check in checks.items():

@@ -44,7 +44,7 @@ De två första behövs båda. Konfigurationen visar även rättigheter som inge
 1. `./test 2` bygger startavbilden med den riktiga visaren, den riktiga förmedlaren, mappen och skärmservern.
 2. Konfigurationen jämförs med kartan. Det kontrolleras också att den texten verkligen ligger i avbilden.
 3. Systemet startar inuti ännu en `init`. Bredvid ligger testprogrammet `recorder`, som skriver ner rapporterna och frågar kärnan var trådarna finns.
-4. Varje rapport får högst innehålla det som står i kartan. Den sista måste innehålla allt.
+4. Varje rapport får högst innehålla det som står i kartan, och varje tråd måste ligga rätt varje gång. Den sista rapporten måste innehålla allt. Startas ett program om mitt i gäller samma krav.
 5. **Inlagda fel:** alla fel i `tools/planted.py` läggs in, ett i taget, i den riktiga konfigurationen och i den riktiga rapporten. Vart och ett måste bli rött av rätt skäl.
 6. **Tvillingen** startar på riktigt med en visare som har för mycket, och ett program till som läser mappen. Båda kontrollerna måste säga det.
 
@@ -73,7 +73,7 @@ De två första behövs båda. Konfigurationen visar även rättigheter som inge
 - **Om kartan har rätt.** Står en rättighet där är den godkänd.
 - **En kort session mellan två rapporter.** De kommer med en halv sekunds mellanrum. Därför finns även kontrollen av konfigurationen.
 - **Om övervakningen verkligen startar om ett program.** Det har egna test, se `broker.md`.
-- **Att kartan är densamma efter en omstart (R17).** Kommer i P3.4.
+- **En omstart på beställning (R17).** På en långsam dator startar `inner` ibland om ett program under körningen, och då har inget fått mer än kartan säger. Det fasta testet kommer i P3.4.
 - **Sculpt.** Där ser konfigurationen annorlunda ut, och Sculpts egen innehåller breda kopplingar. Kontrollen gäller vår egen uppsättning i QEMU.
 - **Om en förklaring i manualen är fel.** Bara att något saknas eller är gammalt.
 - **Fel i Genode.** Rapporten är Genodes egen beskrivning av vad det gjort.

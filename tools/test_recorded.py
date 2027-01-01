@@ -51,13 +51,6 @@ class Read(unittest.TestCase):
         ):
             self.assertTrue(recorded.read(log(*texts))[0], texts)
 
-    def test_the_system_is_judged_as_if_it_was_not_inside_anything(self):
-        lines = log("a", sender="init -> system -> inner -> viewer") + log(
-            "b", sender="init -> system2"
-        )
-        senders = [line.sender for line in recorded.without_recorder(lines)]
-        self.assertEqual(senders, ["init -> inner -> viewer", "init -> system2"])
-
 
 class Twin(unittest.TestCase):
     def test_r1_everything_about_the_twin_must_be_said(self):
@@ -111,6 +104,66 @@ class Running(unittest.TestCase):
             "threads: cannot",
         ):
             self.assertIn(words, found)
+
+
+class Sessions(unittest.TestCase):
+    """Who the programs answer, also just when one of them is started again."""
+
+    def judge(self, state, told="viewer", asked="viewer -> file"):
+        rights_map = rights.read_map(MAP)
+        text = (
+            "state\n+ child broker | binary: broker\n  + provided\n    + session ROM | state: {}"
+            ' | label: {} | + args | : label="{}"\n-\n'
+        ).format(state, told, asked)
+        routes = rights.routes_inside(rights_map.inside)
+        found = running.check_report(text, routes, rights_map, rights_map.inside, False)
+        return [problem for problem in found if "may not ask it" in problem]
+
+    def test_r1_an_old_session_that_is_being_closed(self):
+        self.assertEqual(self.judge("CLOSING"), [])
+        self.assertTrue(self.judge("OK"))  # nobody has asked for it
+        self.assertTrue(self.judge("CLOSING", told="spy", asked="spy -> file"))
+        self.assertTrue(self.judge("CLOSING", told="viewer", asked="viewer -> other"))
+
+
+class Threads(unittest.TestCase):
+    """Where the threads are, as the kernel says it (BR203 and rule R1)."""
+
+    rights_map = rights.read_map(MAP)
+
+    def judge(self, *lines, last=False, cores=2):
+        line = "thread init -> system -> {}\n".format
+        text = "".join(line(x) for x in lines)
+        return running.check_threads(text, self.rights_map, cores, last)
+
+    BROKER = "inner -> broker | ep | at 0 0 | size 1 1 | priority 10 | UNATTACHED"
+    VIEWER = "inner -> viewer | ep | at 1 0 | size 1 1 | priority 5 | UNATTACHED"
+
+    def test_r1_threads_that_are_where_they_should(self):
+        self.assertEqual(self.judge(self.BROKER, self.VIEWER), [])
+        four = self.VIEWER.replace("at 1 0", "at 3 0")
+        self.assertEqual(self.judge(self.BROKER, four, cores=4), [])
+
+    def test_r1_a_thread_that_is_not(self):
+        for old, new in (
+            ("at 1 0", "at 0 0"),
+            ("size 1 1", "size 2 1"),
+            ("size 1 1", "size 0 0"),
+            ("priority 5", "priority 10"),
+            ("viewer |", "viewer -> spy |"),
+            ("viewer |", "viewer -> view -> spy |"),
+            ("at 1 0", "at x"),
+        ):
+            self.assertIn(old, self.VIEWER)
+            wrong = self.VIEWER.replace(old, new)
+            self.assertTrue(self.judge(self.BROKER, wrong), new)
+
+    def test_dead_threads_do_not_count(self):
+        dead = "inner -> viewer | ep | at 0 0 | size 0 0 | priority 0 | DEAD"
+        self.assertEqual(self.judge(self.BROKER, self.VIEWER, dead), [])
+        # but they are not there instead of the living
+        found = self.judge(self.BROKER, dead, last=True)
+        self.assertIn("the kernel runs less than the map says: inner -> viewer", found)
 
 
 class Words(unittest.TestCase):

@@ -14,7 +14,6 @@ import planted
 import rights
 import running
 import screen
-import window
 from lines import said
 
 RECORDER = "init -> recorder"
@@ -53,16 +52,13 @@ def read(lines):
     return problems, recorded
 
 
-def without_recorder(lines):
-    """Return the lines as if the system was not inside one more init."""
-    begin = "init -> system"
+def shown(lines, values):
+    """Return problems unless the viewer showed the file, so that the rights were used."""
+    found = screen.pictures(lines, "init -> system -> desk")
     return [
-        (
-            line._replace(sender="init" + line.sender[len(begin) :])
-            if line.sender == begin or line.sender.startswith(begin + " -> ")
-            else line
-        )
-        for line in lines
+        "the viewer did not show the file"
+        for name, (first, expected) in values["EXPECTED"].items()
+        if name not in found or screen.read(found[name], first) != expected
     ]
 
 
@@ -93,12 +89,12 @@ TWIN_RUNNING = [
 
 
 def judge(lines, values):
-    """Judge what the recorder wrote, and that the system works as it does without it."""
+    """Judge what the recorder wrote, in a system that did what it is for."""
     problems, found = read(lines)
     more = running.check_running(map_text(), found, int(values["CORES"]))
     if values["TWIN"] == "yes":
         return problems + unseen(more, TWIN_RUNNING)
-    return problems + more + broker.judge_together(without_recorder(lines), values)
+    return problems + more + shown(lines, values)
 
 
 def judge_configuration(texts, values):

@@ -299,8 +299,9 @@ RUNNING = [
     thread("viewer has the usual priority", "inner -> viewer", "1 0 | size 1 1 | priority 5",
         "1 0 | size 1 1 | priority 10", "lowest priority"),
     Error("viewer has one more helper", "threads", "",
-        "thread init -> system -> inner -> broker | ep |",
-        "thread init -> system -> inner -> viewer -> spy | ep |" " at 1 0 | size 1 1 | priority 5 | UNATTACHED\n" "thread init -> system -> inner -> broker | ep |",
+        "thread init -> system -> inner -> broker | ep | at 0 0 | size 1 1 |",
+        "thread init -> system -> inner -> viewer -> spy | ep | at 1 0 | size 1 1 | priority 5"
+        " | UNATTACHED\nthread init -> system -> inner -> broker | ep | at 0 0 | size 1 1 |",
         ("the kernel runs more than the map says", "viewer -> spy")),
 ]
 
