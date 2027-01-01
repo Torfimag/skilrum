@@ -1,10 +1,10 @@
 """Compares the rights map with what Genode says while the programs run (rule R1).
 
 The inits report which programs they run, with what, and who has asked whom for what. The
-kernel says where every thread is and with what priority. Nothing of it comes from the
-programs themselves. tools/recorded.py gets hold of it.
+kernel says where every thread is and with what priority. The only thing that comes from
+the programs is the names that they ask with. tools/recorded.py gets hold of it.
 
-What is not used is not seen here, only in the configuration: see tools/rights.py.
+A right that nobody uses is not seen here, only in the configuration: see tools/rights.py.
 """
 
 import re
@@ -22,7 +22,7 @@ ONE_SESSION = {"documents", "disk", "broker"}
 
 class Session(NamedTuple):
     service: str
-    asked: str  # the name that the program asked with, after its own
+    asked: str  # the name that the program asked with. Genode puts its own name first
     told: str  # the name that the one who answers was told
     arguments: str
     ready: bool
@@ -90,7 +90,6 @@ def check_child(child, routes, files, limit, offers, last):
 
     for session in _sessions(child, "requested"):
         service, asked = session.service, session.asked
-        end = asked.split(" -> ")[-1]
         if (
             service == "ROM"
             and asked == name + " -> config" == session.told
@@ -102,7 +101,7 @@ def check_child(child, routes, files, limit, offers, last):
                 problems.append("waits for somebody to ask it, but the map does not say that")
             continue
         if service == "ROM" and asked == name:
-            asked = end = files[0]  # this is how a program gets its own binary
+            asked = files[0]  # this is how a program gets its own binary
         rules = [route for route in routes if matches(route, name, service, asked)]
         if len(rules) != 1:
             text = "has more than the map says: {} {!r}"
