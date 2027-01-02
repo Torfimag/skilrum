@@ -57,7 +57,7 @@ De två första behövs båda. Konfigurationen visar även rättigheter som inge
 1. `./test 2` bygger startavbilden med den riktiga visaren, den riktiga förmedlaren, mappen och skärmservern.
 2. Konfigurationen jämförs med kartan. Det kontrolleras också att den texten verkligen ligger i avbilden.
 3. Systemet startar inuti ännu en `init`. Bredvid ligger testprogrammet `recorder`, som skriver ner rapporterna och frågar kärnan var trådarna finns.
-4. Varje rapport får högst innehålla det som står i kartan, och varje tråd måste ligga rätt varje gång. Den sista rapporten måste innehålla allt. Startas ett program om mitt i gäller samma krav.
+4. Varje rapport får högst innehålla det som står i kartan, och varje tråd måste ligga rätt varje gång. Den sista rapporten måste innehålla allt. Startas ett program om mitt i gäller samma krav, utom att det ett ögonblick inte har något minne alls.
 5. **Inlagda fel:** alla fel i `tools/planted.py` läggs in, ett i taget, i den riktiga konfigurationen och i den riktiga rapporten. Vart och ett måste bli rött av rätt skäl.
 6. **Små ändringar:** varje rad och varje ord i konfigurationen och i Genodes rapport, varje tråd i kärnans lista och varje cell i kartan ändras maskinellt, en i taget. Raden tas bort, står två gånger eller får ett ord till. Ordet stavas fel, försvinner, står två gånger eller får ett annat värde. Allt måste bli rött, utom värdena i listan ovan, och den listan måste stämma exakt. Ingen har valt ut ändringarna, så provet hittar även det som ingen tänkt på.
 7. **Återtagandet:** samma system en gång till, där filen tas tillbaka under tiden. Ingen får något nytt i stället.

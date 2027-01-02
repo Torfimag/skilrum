@@ -53,10 +53,16 @@ class Session(NamedTuple):
     state: str  # "OK" when it can be used
 
 
-def odd_words(child):
-    """Return the words about a program in a report that nobody here looks at."""
+def odd_words(child, starting=False):
+    """Return the words about a program in a report that nobody here looks at.
+
+    Each kind must be there once. One that is just 'starting' has no memory to tell about.
+    """
     found = strange(child, CHILD, KINDS)
-    found += ["{} of {}".format(len(child.all(x)), x) for x in KINDS if len(child.all(x)) != 1]
+    number = {kind: len(child.all(kind)) for kind in KINDS}
+    if starting:
+        number = {kind: n for kind, n in number.items() if kind not in ("ram", "caps")}
+    found += ["{} of {}".format(n, kind) for kind, n in number.items() if n != 1]
     for kind in KINDS:
         for node in child.all(kind):
             if kind in ("ram", "caps"):
@@ -190,17 +196,26 @@ def check_arguments(name, session, rights_map):
     return problems
 
 
+def _just_starting(child):
+    """Say if a program has no memory yet, as when it is started again.
+
+    Genode leaves out both lines then, because there is nothing to tell about.
+    """
+    return not child.all("ram") and not child.all("caps")
+
+
 def check_child(child, routes, files, limit, offers, last, rights_map):
     """Return (problems, [(route, session)]) for one program in a report."""
     name = child.get("name")
-    problems, used = ["cannot judge " + word for word in odd_words(child)], []
+    starting = _just_starting(child) and not last
+    problems, used = ["cannot judge " + word for word in odd_words(child, starting)], []
     if child.get("binary") != files[0]:
         problems.append("is the program " + str(child.get("binary")))
     if last and ({"state", "exited"} & set(child.attributes)):
         problems.append("does not run: {}".format(child.attributes))
     for word, expected in (("ram", limit and limit.ram), ("caps", limit and limit.caps)):
         found = [node.get("assigned") for node in child.all(word)]
-        if limit and found != [expected]:
+        if limit and found != [expected] and not starting:
             problems.append("has {} {}, and the map says {}".format(word, found, expected))
 
     for session in _sessions(child, "requested"):

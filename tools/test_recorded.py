@@ -172,6 +172,27 @@ class Sessions(unittest.TestCase):
         self.assertTrue(judge("OK", "OK"))
         self.assertEqual(judge("OK", "CLOSING"), [])  # just when it is started again
 
+    def test_r1_a_program_that_is_just_being_started_has_no_memory(self):
+        rights_map = rights.read_map(MAP)
+        routes = rights.routes_inside(rights_map.inside)["broker"]
+        ram, caps = "  + ram | assigned: 3M\n", "  + caps | assigned: 120\n"
+
+        def judge(*lines, last=False):
+            text = "state\n+ child broker | binary: broker\n  + requested\n  + provided\n"
+            child = hid.read(text + "".join(lines) + "-\n").children[0]
+            limits = rights_map.inside.limits["broker"]
+            problems, _ = running.check_child(
+                child, routes, ("broker",), limits, {"ROM"}, last, rights_map
+            )
+            return [problem for problem in problems if "does not use" not in problem]
+
+        self.assertEqual(judge(ram, caps), [])
+        self.assertEqual(judge(), [])
+        self.assertTrue(judge(last=True))  # it must have got it at the end
+        self.assertTrue(judge(ram))  # Genode says both or none
+        self.assertTrue(judge(caps))
+        self.assertTrue(judge(ram.replace("3M", "4M"), caps))
+
     def test_r1_words_that_nobody_has_read_what_they_mean(self):
         good = "state\n+ child x | binary: x\n  + ram\n  + caps\n  + provided\n  + requested\n"
         good += "    + session A | state: OK | + args | : a\n-\n"
