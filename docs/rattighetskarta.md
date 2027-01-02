@@ -1,6 +1,6 @@
 # Rättighetskarta
 
-*Version 1.7 · Senast ändrad 2027-01-02 · Gäller när projektägaren har godkänt den. Hör till reglerna R1 och R17. En ändring som ger någon mer rätt kräver ett skäl i samma pull request. **Regelkontrollen läser tabellerna** (`manual/regelkontroll.md`) och blir röd när något är mer eller mindre än de säger, så behåll deras form. Vad programmen får står inte på något annat ställe.*
+*Version 1.7 · Senast ändrad 2027-01-02 · Godkänd av projektägaren 2027-01-02. Hör till reglerna R1 och R17. En ändring som ger någon mer rätt kräver ett skäl i samma pull request. **Regelkontrollen läser tabellerna** (`manual/regelkontroll.md`) och blir röd när något är mer eller mindre än de säger, så behåll deras form. Vad programmen får står inte på något annat ställe.*
 
 **Kartan svarar på en fråga: vad kan varje program nå?** Det som inte står här finns inte. Namnen är de som används i konfigurationen.
 

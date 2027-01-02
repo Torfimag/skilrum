@@ -1,6 +1,6 @@
 # Kontraktet för förmedlaren
 
-*Version 1.3 · Senast ändrad 2026-12-31 · Gränserna är godkända av projektägaren 2026-12-30 (BR198, BR199). Två tider i avsnitt 4 är nya i 1.3 och godkända 2026-12-31. Reglerna i `regler.md` går före. `rattighetskarta.md` säger vad varje program når. Det här säger hur det får användas.*
+*Version 1.4 · Senast ändrad 2027-01-02 · Gränserna är godkända av projektägaren 2026-12-30 (BR198, BR199). Två tider i avsnitt 4 är nya i 1.3 och godkända 2026-12-31. I 1.4 är bara läget för en rad i avsnitt 1 rättat. Reglerna i `regler.md` går före. `rattighetskarta.md` säger vad varje program når. Det här säger hur det får användas.*
 
 Läget för varje rad:
 - **Provat:** kört på Genodes egen kärna i QEMU, med den riktiga förmedlaren.
@@ -19,7 +19,7 @@ Läget för varje rad:
 | Hur stor får den vara? | Högst 1 MB (1 048 576 byte), oavsett hur mycket minne som finns. Storleken kontrolleras innan något minne begärs | R6 | Provat, på byten när |
 | Tomma filer? | En fil på 0 byte visas som tom och öppnas aldrig. Specialfiler, som rör, ser ut som tomma filer i listan *(provat)* | R14 | Öppnas aldrig: provat. Visas som tom: krav P3.1 |
 | Räcker minnet? | Kontrolleras före kopian. Räcker det inte får visaren nej | R14 | Provat |
-| Om filen ändras under kopieringen? | Kopieringen avbryts om storlek eller ändringstid skiljer sig från listan, före eller efter, eller om antalet lästa byte inte är exakt storleken | R6 | Antalet byte: provat, med en filserver som ljuger. Storlek och tid: krav P3.2 |
+| Om filen ändras under kopieringen? | Kopieringen avbryts om storlek eller ändringstid skiljer sig från listan, före eller efter, eller om antalet lästa byte inte är exakt storleken | R6 | Före och efter läsningen: provat, med en filserver som ljuger. Jämförelsen med listan: krav P3.2 |
 | Om den försvinner under kopieringen? | Samma sak: ingen kopia, och visaren får nej | R14 | Provat, med en filserver som ljuger. Riktig fil: krav P3.2 |
 | Kan en halv kopia lånas ut? | Nej. Logiken lånar bara ut det som skalet sagt är helt | R14 | Logik, provat |
 | Hur vet visaren exakt storlek? | Kopian börjar med version, som är 1, och längd. De är fyra byte var, med den lägsta först. Sedan kommer filen. Genode visar annars bara hela sidor om 4 kB | R5 | Provat |
