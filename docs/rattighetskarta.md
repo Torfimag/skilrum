@@ -1,6 +1,6 @@
 # Rättighetskarta
 
-*Version 1.6 · Senast ändrad 2027-01-01 · Gäller när projektägaren har godkänt den. Hör till reglerna R1 och R17. En ändring som ger någon mer rätt kräver ett skäl i samma pull request. **Regelkontrollen läser tabellerna** (`manual/regelkontroll.md`) och blir röd när något är mer eller mindre än de säger, så behåll deras form. Inget av det den jämför med står på något annat ställe.*
+*Version 1.7 · Senast ändrad 2027-01-02 · Gäller när projektägaren har godkänt den. Hör till reglerna R1 och R17. En ändring som ger någon mer rätt kräver ett skäl i samma pull request. **Regelkontrollen läser tabellerna** (`manual/regelkontroll.md`) och blir röd när något är mer eller mindre än de säger, så behåll deras form. Vad programmen får står inte på något annat ställe.*
 
 **Kartan svarar på en fråga: vad kan varje program nå?** Det som inte står här finns inte. Namnen är de som används i konfigurationen.
 
@@ -84,7 +84,7 @@ Minne och kapabiliteter är tak. **Processortiden har inget tak,** bara en turor
 
 ## Inställningar
 
-Programmens egna inställningar, när de avgör något. Ett program som saknas här har inga. Andra inställningar får bara vara storlekar och färger, och de räknas upp i `manual/regelkontroll.md`.
+Programmens egna inställningar, när de avgör något. Ett program som saknas här har inga. *För* säger vilket program inställningen gäller. *Hos* säger vad programmet ber en server om, och utan en sådan rad får ingen be om att skriva. Andra inställningar får bara vara storlekar och färger, och de räknas upp i `manual/regelkontroll.md`.
 
 | Program | Inställning | Värde | Vad det betyder |
 |---|---|---|---|
@@ -95,6 +95,7 @@ Programmens egna inställningar, när de avgör något. Ett program som saknas h
 | documents | `fs` | ext2fs | Sorten av filsystem på avbilden |
 | documents | `writeable` | no | Mappen går bara att läsa (R6) |
 | disk | `writeable` | no | Avbilden går bara att läsa (R6) |
+| viewer | `writeable` hos viewer_font | yes | Dialogbiblioteket ber om att få skriva bland typsnitten, men får bara läsa. Typsnittsservern har ingen inställning som tillåter det |
 | nitpicker | `focus` för viewer | none | Visaren får aldrig tangenter, klick eller hjul (R19) |
 | nitpicker | `hover` för viewer | always | Visaren ser muspekaren över sitt fönster (BR202) |
 | nitpicker | `layer` för viewer | 3 | Hur högt fönstret ligger. Filväljaren ska ligga högre (R9) |
@@ -198,7 +199,7 @@ Samma sorts tabeller som ovan, så att regelkontrollen kan visa att inget annat 
 | disk | 8M | 200 | Vanlig | Alla | Nej | Provat |
 | documents | 32M | 300 | Vanlig | Alla | Nej | Provat |
 
-**Bara i testerna** finns `desk`, som spelar skärm, mus och tangentbord i stället för drivrutinerna. Det är det enda program som får `Capture` och `Event`, och det ska aldrig finnas i ett riktigt system.
+**Bara i testerna** finns `desk`, som spelar skärm, mus och tangentbord i stället för drivrutinerna. Det är det enda program som får `Capture` och `Event`. Det ska aldrig finnas i ett riktigt system, där drivrutinerna för skärm och tangentbord får dem i stället. Kontrollen går att köra utan de här tabellerna och blir då röd om `desk` är med.
 
 | Testprogram | Tjänst | Frågar efter | Från | Antal | Vad det ger | Varför |
 |---|---|---|---|---|---|---|
@@ -231,6 +232,8 @@ Kartan jämförs nu med konfigurationen och med det som Genode rapporterar under
 - **`inner` har en egen klocka,** som saknades i kartan. Införd.
 
 **Samma dag, efter projektägarens frågor om upplägget (1.6):** varje ord i konfigurationen och varje cell i kartan ändrades maskinellt, ett i taget. Då syntes att kontrollen inte märkte allt. Den kände inte igen alla förbud i kartan, en del krav stod bara i dess kod, och okända ord i programmens inställningar gick igenom. Allt det är rättat, och provet är nu fast. Inget program hade fått för mycket.
+
+**2027-01-02, efter projektägarens granskning med en annan AI-modell (1.7):** en ny rad i *Inställningar*, om att visarens dialogbibliotek ber om att få skriva hos typsnittsservern. Det har det gjort hela tiden, och fått nej. Kontrollen jämförde inte det som programmen ber om, bara vem de frågar. Nu gör den det.
 
 Visarens alla trådar, även hjälpprogrammets, ligger på den sista processorn och har lägst ordning, enligt kärnan själv.
 

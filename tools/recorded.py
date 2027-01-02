@@ -139,7 +139,7 @@ def judge_configuration(texts, values):
 # --- Running things ----------------------------------------------------------
 
 
-def check_configuration(texts, values):
+def check_configuration(texts, values, real=False):
     recorded = values["RECORD"] == "yes"
     words = genode.place_words()
     # the only setting that a scenario may change, because the file is to be taken back in it
@@ -147,7 +147,7 @@ def check_configuration(texts, values):
     if values["TAKE_BACK"] != "0":
         instead = {("broker", "take_back_after_ms", ""): values["TAKE_BACK"]}
     return rights.check_configuration(
-        texts["map"], texts["outer"], texts["inner"], words, recorded, instead
+        texts["map"], texts["outer"], texts["inner"], words, recorded, instead, real
     )
 
 
@@ -181,14 +181,40 @@ def change_all(texts, values, lines):
     """Make a small change of every word and of every cell. Return (problems, a sentence)."""
     last, found = _recorded(texts, lines)
     if not found:
-        return ["nothing was recorded to compare the map with"], ""
+        return ["nothing was recorded to change"], ""
 
-    def check(wrong):
-        return check_configuration(wrong, values) or _check(
-            {**last, "map": wrong["map"]}, values
-        )
+    def check(wrong, recorded):
+        # what nobody has changed is known to be green, and then it is not judged again
+        found = [] if wrong is texts else check_configuration(wrong, values)
+        if not found and (wrong is texts or wrong["map"] != texts["map"]):
+            found = _check({**recorded, "map": wrong["map"]}, values)
+        return found
 
-    return planted.unnoticed(texts, check)
+    return planted.unnoticed(planted.small_changes(texts, last), texts, last, check)
+
+
+def without_the_test(texts, values):
+    """Judge the configuration as if it were a real system. Return problems.
+
+    The test program must be found, and what gives it the screen. Without them it is green.
+    The drivers of a real system are to have those services, and they are not in the map yet.
+    """
+    found = check_configuration(texts, values, real=True)
+    expected = (("starts more", "desk"), ("nitpicker:", "offers more", "Capture"))
+    expected += (("nitpicker:", "offers more", "Event"),)
+    problems = [
+        "a real system may have {}: {}".format(words[-1], found)
+        for words in expected
+        if not any(all(word in problem for word in words) for problem in found)
+    ]
+    try:
+        without = {**texts, "outer": planted.without_desk(texts["outer"])}
+    except ValueError as error:
+        return problems + [str(error)]
+    return problems + [
+        "without the test program: " + problem
+        for problem in check_configuration(without, values, real=True)
+    ]
 
 
 def _recorded(texts, lines):

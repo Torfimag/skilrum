@@ -11,12 +11,32 @@ import re
 from typing import NamedTuple
 
 import hid
-from rights import around, compare, offered, read_map, routes_inside, routes_outside, strange
+from rights import Settings, around, compare, offered, read_map, routes_inside
+from rights import routes_outside, strange
 
 AROUND = "init -> system"  # what is around both inits when they are recorded
 
 # When a program is started again, the one who answered it has the old session for a moment.
 CLOSING = {"CLOSING", "CLOSED"}
+# The other states that Genode has. Nobody has anything in them, or not yet.
+STATES = {"CREATING", "DENIED", "INSUFFICIENT_RAM", "INSUFFICIENT_CAP", "AVAIL"}
+STATES |= {"OK", "UPGRADING", *CLOSING}
+
+# What each service may be asked with. A new word is red until somebody has read what it means.
+# "writeable" and "priority" are compared with the map. An amount is how much memory the
+# program pays for the session with, which is never more than it has.
+AMOUNT = re.compile(r"\d+[KM]?")
+ALWAYS = {"label": re.compile(r'"[^"]*"'), "ram_quota": AMOUNT, "cap_quota": AMOUNT}
+ALSO = {
+    "CPU": {"priority": re.compile(r"0x[0-9a-f]+")},
+    "File_system": {"writeable": re.compile(r"[01]"), "tx_buf_size": AMOUNT},
+    "Block": {"tx_buf_size": AMOUNT},
+    "Report": {"buffer_size": AMOUNT},
+}
+ARGUMENT = re.compile(r'\s*(\w+)=("[^"]*"|[^\s,"]+)\s*')
+
+# What runs around the system when it is recorded, and only then: the kernel and the test.
+AROUND_IT = {"kernel", "core", "init", "init -> timer", "init -> recorder", AROUND}
 
 # Every word that can be in a report. A new one is red until somebody has read what it means.
 CHILD = ("name", "binary", "state", "exited", "skipped_heartbeats")
@@ -29,13 +49,14 @@ class Session(NamedTuple):
     service: str
     asked: str  # the name that the program asked with. Genode puts its own name first
     told: str  # the name that the one who answers was told
-    arguments: str
+    arguments: dict
     state: str  # "OK" when it can be used
 
 
 def odd_words(child):
     """Return the words about a program in a report that nobody here looks at."""
     found = strange(child, CHILD, KINDS)
+    found += ["{} of {}".format(len(child.all(x)), x) for x in KINDS if len(child.all(x)) != 1]
     for kind in KINDS:
         for node in child.all(kind):
             if kind in ("ram", "caps"):
@@ -48,16 +69,37 @@ def odd_words(child):
     return found
 
 
+def read_arguments(text):
+    """Return {word: value} for what a session was asked for with, or raise ValueError."""
+    found, parts = {}, text.strip()
+    parts = parts[1:] if parts.startswith(",") else parts  # Genode leaves one at times
+    at = 0
+    while True:
+        match = ARGUMENT.match(parts, at)
+        if not match or parts[match.end() : match.end() + 1] not in ("", ","):
+            raise ValueError("cannot read {!r}".format(text))
+        word, value = match.groups()
+        if word in found:
+            # Genode goes by the first one, and who knows what the next one does
+            raise ValueError("{} is there twice: {!r}".format(word, text))
+        found[word] = value
+        at = match.end() + 1
+        if match.end() == len(parts):
+            return found
+
+
 def _sessions(child, kind):
     """Return the sessions that a program has asked for, or that it has given others."""
     found = []
-    for node in child.all(kind)[0].children if child.all(kind) else []:
-        arguments = "".join(part.text for part in node.all("args")).strip()
-        asked = re.search(r'(?:^|[ ,])label="([^"]*)"', arguments)
+    for node in [session for part in child.all(kind) for session in part.children]:
+        try:
+            arguments = read_arguments("".join(part.text for part in node.all("args")))
+        except ValueError as error:
+            raise ValueError("{}: {}".format(child.get("name"), error)) from None
         found.append(
             Session(
                 node.get("name", ""),
-                asked.group(1).strip() if asked else "",
+                arguments.get("label", "").strip('"').strip(),
                 node.get("label", ""),
                 arguments,
                 node.get("state", ""),
@@ -68,7 +110,7 @@ def _sessions(child, kind):
 
 def told(route, asked):
     """Return the name that the one who answers is told, if a program asks like this."""
-    how, _, name = route.given.partition(": ")
+    how, name = route.given
     if how == "label":
         return name
     if how == "identity":
@@ -106,7 +148,49 @@ def may_ask(routes, server, session):
     )
 
 
-def check_child(child, routes, files, limit, offers, last):
+def check_arguments(name, session, rights_map):
+    """Return problems with what a session was asked for with.
+
+    This is what the program wants. What it gets is up to the one who answers, and to the
+    init, which decides the priority itself and takes away what the configuration does not
+    allow. But a program that wants something new is something to look at.
+    """
+    service, asked = session.service, session.asked.split(" -> ")
+    forms = {**ALWAYS, **ALSO.get(service, {})}
+    problems = [
+        "asks {} for {}={}, and nobody has read what that means".format(service, word, value)
+        for word, value in session.arguments.items()
+        if word not in forms or not forms[word].fullmatch(value)
+    ]
+    # the inner init asks for its programs, and then their names come after its own
+    program = asked[1] if name == "inner" and len(asked) > 1 and asked[1] else name
+    limits = {**rights_map.outside.limits, **rights_map.inside.limits}
+    if service == "CPU" and not problems:
+        lowest = program in limits and limits[program].lowest
+        if bool(int(session.arguments.get("priority", "0x0"), 16)) != lowest:
+            problems.append(
+                "asks for the priority {}, and the map says {}".format(
+                    session.arguments.get("priority"), "the lowest" if lowest else "the usual"
+                )
+            )
+    if service == "File_system":
+        settings = Settings(rights_map.settings)
+        servers = [
+            right.source
+            for right in rights_map.inside.rights + rights_map.outside.rights
+            if (right.program, right.service) == (program, service)
+        ]
+        wants = "1" if any(settings.asked(program, "writeable", x) for x in servers) else "0"
+        if len(servers) != 1 or session.arguments.get("writeable") != wants:
+            problems.append(
+                "asks for writeable={}, and the map says {}".format(
+                    session.arguments.get("writeable"), wants
+                )
+            )
+    return problems
+
+
+def check_child(child, routes, files, limit, offers, last, rights_map):
     """Return (problems, [(route, session)]) for one program in a report."""
     name = child.get("name")
     problems, used = ["cannot judge " + word for word in odd_words(child)], []
@@ -121,6 +205,9 @@ def check_child(child, routes, files, limit, offers, last):
 
     for session in _sessions(child, "requested"):
         service, asked = session.service, session.asked
+        problems += check_arguments(name, session, rights_map)
+        if session.state not in STATES:
+            problems.append("cannot judge the state {!r}".format(session.state))
         if (
             service == "ROM"
             and asked == name + " -> config" == session.told
@@ -172,35 +259,47 @@ def check_report(text, routes, rights_map, part, last):
         files = part.files[name]
         offers = offered(rights_map, name)
         found, used = check_child(
-            child, routes[name], files, part.limits.get(name), offers, last
+            child, routes[name], files, part.limits.get(name), offers, last, rights_map
         )
         problems += ["{}: {}".format(name, problem) for problem in found]
         asked += [(route.to, session) for route, session in used]
 
     for child in top.children:
         name = child.get("name")
-        wanted = [(s.service, s.told) for to, s in asked if to == name]
+        wanted = [_essence(session) for to, session in asked if to == name]
         for session in _sessions(child, "provided"):
-            one = (session.service, session.told)
+            one = _essence(session)
             closing = session.state in CLOSING
-            if one in wanted and not closing:
+            if one in wanted and not closing and (session.state == "OK" or not last):
                 wanted.remove(one)
+            elif session.state not in STATES:
+                problems.append("{}: cannot judge the state {!r}".format(name, session.state))
             elif not (closing and may_ask(routes, name, session)):
                 problems.append(
                     "{}: answers somebody that may not ask it: {}".format(name, one)
                 )
         if last and wanted:
             problems.append("{}: does not answer {}".format(name, wanted))
-
-    for to, session in asked:
-        if to == "documents" and "writeable=0" not in re.split(r"[ ,]+", session.arguments):
-            problems.append("{}: is asked for more than reading".format(to))
     return problems
+
+
+def _essence(session):
+    """Return what is the same about a session for the one who asks and the one who answers.
+
+    The amounts are not, because the init in between takes its part.
+    """
+    forms = {**ALWAYS, **ALSO.get(session.service, {})}
+    words = [
+        "{}={}".format(word, value)
+        for word, value in sorted(session.arguments.items())
+        if forms.get(word) is not AMOUNT
+    ]
+    return " ".join([session.service, repr(session.told), "with", *words])
 
 
 THREAD = re.compile(
     r"thread (?P<label>.*) \| .* \| at (?P<x>-?\d+) (?P<y>-?\d+) \| size (?P<w>\d+) (?P<h>\d+)"
-    r" \| priority (?P<priority>\d+) \| (?P<state>\w+)"
+    r" \| priority (?P<priority>\d+) \| (?P<state>UNATTACHED|DEAD)"
 )
 
 
@@ -215,7 +314,11 @@ def check_threads(text, rights_map, cores, last):
         match = THREAD.fullmatch(line)
         if not match:
             problems.append("cannot read: " + line)
-        elif match["label"].startswith(AROUND + " -> ") and match["state"] != "DEAD":
+        elif match["state"] == "DEAD" or match["label"] in AROUND_IT:
+            continue
+        elif not match["label"].startswith(AROUND + " -> "):
+            problems.append("the kernel runs more than the map says: " + match["label"])
+        else:
             label = match["label"][len(AROUND + " -> ") :]
             places.setdefault(label, []).append({k: int(match[k]) for k in "xywh"})
             places[label][-1]["priority"] = int(match["priority"])

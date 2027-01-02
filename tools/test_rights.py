@@ -183,7 +183,26 @@ class Routes(unittest.TestCase):
             "service ROM | label: file | + child broker | label: viewer"
         )
         self.assertEqual(problems, [])
-        self.assertEqual(routes, [("ROM", "label", "file", "broker", "label: viewer")])
+        given = rights.Given("label", "viewer")
+        self.assertEqual(routes, [("ROM", "label", "file", "broker", given)])
+        _, routes = self.read("service ROM | label: file | + child broker")
+        self.assertEqual(routes[0].given, rights.Given())
+
+    def test_r1_what_inner_hands_on_is_what_it_has_given_the_program(self):
+        part = rights.read_map(MAP).inside
+        routes = rights.routes_of_inner(part, False)
+        for service, name, to in (
+            ("Gui", "viewer", "nitpicker"),
+            ("File_system", "broker -> /", "documents"),
+            ("PD", "viewer -> view", "parent"),
+        ):
+            self.assertIn(rights.Route(service, "label", name, to, rights.Given()), routes)
+
+    def test_r1_inner_cannot_hand_on_a_name_that_it_does_not_know(self):
+        right = rights.Right("viewer", "File_system", "font ->", "fonts", 1)
+        self.assertEqual(rights.route_inside(right, {"fonts"}).given.how, "identity")
+        with self.assertRaises(ValueError):
+            rights.route_inside(right, set())
 
     def test_what_cannot_be_judged_is_a_problem(self):
         for rule in (
@@ -272,6 +291,43 @@ class OwnConfiguration(unittest.TestCase):
             rights.own_config("new", rights_map, rights.Settings(rights_map.settings))
 
 
+class RealSystem(unittest.TestCase):
+    """The test program must not be in a real system, and nobody may have what it has."""
+
+    def test_r3_without_the_test_program(self):
+        test = rights.read_map(MAP)
+        real = rights.without_tests(test)
+        self.assertIn("desk", rights.routes_outside(test, False))
+        self.assertNotIn("desk", rights.routes_outside(real, False))
+        self.assertEqual(rights.offered(test, "nitpicker"), {"Gui", "Capture", "Event"})
+        self.assertEqual(rights.offered(real, "nitpicker"), {"Gui"})
+        kinds = [
+            [
+                child.kind
+                for child in rights.own_config(
+                    "nitpicker", some, rights.Settings(some.settings)
+                ).children
+            ]
+            for some in (test, real)
+        ]
+        self.assertEqual(set(kinds[0]) - set(kinds[1]), {"capture", "event"})
+
+    def test_r3_it_is_taken_out_of_a_configuration(self):
+        text = (
+            "config\n+ start nitpicker | ram: 1M\n  + provides\n    + service Gui\n"
+            "    + service Capture\n    + service Event\n  + config\n"
+            "    + capture | + default-policy\n    + event\n"
+            "+ start desk | ram: 1M\n  + route\n    + service Capture | + child nitpicker\n-\n"
+        )
+        left = planted.without_desk(text)
+        for word in ("desk", "Capture", "Event", "capture", "event"):
+            self.assertNotIn(word, left)
+        self.assertEqual([n.kind for n in hid.read(left).children], ["start"])
+        for wrong in (text.replace("start desk", "start x"), text.replace("    + event\n", "")):
+            with self.assertRaises(ValueError):
+                planted.without_desk(wrong)
+
+
 class SmallChanges(unittest.TestCase):
     """The test that changes every word must itself notice what is not noticed."""
 
@@ -283,7 +339,9 @@ class SmallChanges(unittest.TestCase):
             "inner": "-",
             "map": "| Program | Filer |\n|---|---|\n| a | `b` |",
         }
-        return planted.unnoticed(texts, lambda wrong: check(texts, wrong))
+        recorded = {"outer": "-", "inner": "-", "threads": ""}
+        changes = planted.small_changes(texts, recorded)
+        return planted.unnoticed(changes, texts, recorded, lambda wrong, _: check(texts, wrong))
 
     def test_every_word_and_every_cell_is_changed(self):
         tried = []
@@ -310,12 +368,50 @@ class SmallChanges(unittest.TestCase):
 
         problems, note = self.unnoticed(check)
         self.assertEqual(len(problems), 1)
-        self.assertIn("not noticed, outer: another ram", problems[0])
+        self.assertIn("not noticed, texts outer: another ram", problems[0])
         self.assertIn(" 1 are values without meaning", note)
         # and the list of what has no meaning must be right
         problems, _ = self.unnoticed(lambda texts, wrong: ["red"])
         self.assertEqual(len(problems), 1)
-        self.assertIn("is not without meaning, outer: another block_size", problems[0])
+        self.assertIn("is not without meaning, texts outer: another block_size", problems[0])
+
+    def test_every_word_in_a_report_is_changed(self):
+        line = '    + session File_system | state: OK | ram: 9K | + args | : writeable=0, label="a"'
+        text = "state\n+ child x | binary: y\n  + requested\n" + line + "\n-"
+        changes = {new: meaning for _, new, meaning in planted.changes_of_a_report(text, True)}
+        for old, new, meaning in (
+            ("binary: y", "binary: yx", True),
+            ("state: OK", "state: OKx", True),
+            ("ram: 9K", "ram: 10K", False),
+            ("ram: 9K", "ramq: 9K", True),
+            ("ram: 9K", "ram: 9K | odd: 1", True),
+            ("writeable=0", "writeable=1", True),
+            ("writeable=0", "writeableq=0", True),
+            ('label="a"', 'label="ax"', True),
+            ('label="a"', 'label="a", odd=1', True),
+            ('label="a"', 'label="a", label="a"', True),
+            (line + "\n", "", True),
+            (line, line + "\n" + line, True),
+        ):
+            self.assertIn(old, text)
+            self.assertIs(changes.get(text.replace(old, new, 1)), meaning, new)
+
+    def test_every_thread_is_changed(self):
+        line = "thread {} | ep | at 1 0 | size 1 1 | priority 5 | UNATTACHED".format
+        viewer = "init -> system -> inner -> viewer"
+        for label, locked, lowest in (
+            (viewer, True, True),
+            (viewer + " -> view", True, True),
+            (viewer + "_font", False, True),
+            ("init -> system -> inner -> broker", False, False),
+        ):
+            found = {
+                new: meaning for _, new, meaning in planted.changes_of_threads(line(label))
+            }
+            self.assertIs(found[line(label + "x")], True)
+            self.assertIs(found[line(label).replace("at 1 0", "at 0 0")], locked)
+            self.assertIs(found[line(label).replace("size 1 1", "size 2 1")], locked)
+            self.assertIs(found[line(label).replace("priority 5", "priority 10")], lowest)
 
 
 class Planted(unittest.TestCase):

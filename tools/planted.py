@@ -5,9 +5,10 @@ configuration and in Genode's real report, never in something that was written t
 planted error counts only if it could be put in at exactly one place, and if the check is red
 for the reason that is given here.
 
-Small changes, one for each word in the configuration and for each cell in the map. Nobody
-has chosen them, so they also find what nobody thought of. Those that say nothing about who
-gets what are listed here, and the list must be exactly right.
+Small changes, one for each word in the configuration, in Genode's report and in the kernel's
+list of threads, and for each cell in the map. Nobody has chosen them, so they also find what
+nobody thought of. Those that say nothing about who gets what are listed here, and the list
+must be exactly right.
 """
 
 import re
@@ -284,9 +285,23 @@ RUNNING = [
     asks("viewer reaches the folder", "inner", "viewer", "File_system", "broker -> /",
         "viewer -> documents -> /", "more than the map says", "File_system"),
     Error("broker may change the folder", "outer", "inner", "writeable=0", "writeable=1",
-        ("documents:", "more than reading")),
+        ("inner:", "asks for writeable=1")),
+    Error("broker asks to change the folder", "inner", "broker", "writeable=0", "writeable=1",
+        ("broker:", "writeable")),
+    Error("disk is asked for something new", "outer", "disk", "tx_buf_size=", "odd=1, tx_buf_size=",
+        ("disk:", "may not ask it", "odd=1")),
     Error("broker does not reach the folder", "inner", "broker", "+ session File_system |",
         "+ session Files |", ("broker:", "does not use what the map says", "File_system")),
+    # what they ask with
+    Error("viewer may manage the computer", "inner", "viewer",
+        'label="viewer", ram_quota=196608', 'label="viewer", managing_system=yes, ram_quota=196608',
+        ("viewer:", "managing_system")),
+    Error("viewer asks for more processor time", "inner", "viewer",
+        'label="viewer", priority=0x8000', 'label="viewer", priority=0x0',
+        ("viewer:", "priority")),
+    Error("broker is asked for its clock in two ways", "inner", "broker",
+        'label="broker -> "', 'label="broker -> ", label="viewer -> "',
+        ("broker:", "twice", "label")),
     # the clock
     Error("broker has the clock of another program", "inner", "broker",
         "session Timer | state: OK | label: broker",
@@ -338,6 +353,16 @@ RUNNING = [
         "thread init -> system -> inner -> viewer -> spy | ep | at 1 0 | size 1 1 | priority 5"
         " | UNATTACHED\nthread init -> system -> inner -> broker | ep | at 0 0 | size 1 1 |",
         ("the kernel runs more than the map says", "viewer -> spy")),
+    Error("somebody runs outside the system", "threads", "",
+        "thread init -> timer | ep |",
+        "thread init -> spy | ep | at 0 0 | size 1 1 | priority 10 | UNATTACHED\n"
+        "thread init -> timer | ep |",
+        ("the kernel runs more", "init -> spy")),
+    Error("somebody runs as a part of the kernel", "threads", "",
+        "thread core | irq |",
+        "thread core -> spy | ep | at 0 0 | size 1 1 | priority 10 | UNATTACHED\n"
+        "thread core | irq |",
+        ("the kernel runs more", "core -> spy")),
 ]
 
 
@@ -397,6 +422,10 @@ WORD_AND_VALUE = re.compile(r"([a-z_]+): (\S[^|]*?)(?=\s*(?:\||$))")
 
 def _another(value):
     """Return a value that is a little different, and has the same form if it is a number."""
+    if value.startswith("0x"):
+        return "0x0" if int(value, 16) else "0x8000"  # the two priorities that there are
+    if value.startswith('"'):
+        return value[:-1] + 'x"'
     number = re.fullmatch(r"(#0+|)(\d+)([KM]?)", value)
     if number:
         return number.group(1) + str(int(number.group(2)) + 1) + number.group(3)
@@ -473,24 +502,155 @@ def changes_of_cells(text):
                     yield changed("another {}, {}".format(header[k], other[:40]), row)
 
 
-def unnoticed(texts, check):
-    """Make every small change, one at a time. Return (problems, a sentence about it).
+# What is counted in a report, and how much memory a session was paid for with. None of it
+# says who gets what. What a program may use in all is "assigned", and that is compared.
+COUNTED = {"quota", "used", "avail", "ram", "caps"}
+PAID = {"ram_quota", "cap_quota", "tx_buf_size", "buffer_size"}
+ANY_NAME = ("+ session Timer", "+ session Gui")  # a program in inner may call them anything
+# these must be in their place, and these must have the lowest priority
+LOCKED = re.compile(r"thread init -> system -> inner -> viewer( -> \S+)?")
+LOWEST = re.compile(r"thread init -> system -> inner -> viewer(_font| -> \S+)?")
 
-    'texts' is the map and both configurations, and what was recorded while they ran.
+ARGUMENTS = re.compile(r"(?<=: )[, ]*\w+=.*$")
+ARGUMENT = re.compile(r'(\w+)=("[^"]*"|[^\s,"]+)')
 
-    A change that has a meaning must make the check red, and one without must not.
+
+def changes_of_a_report(text, inner):
+    """Yield (what, new text, if it has a meaning) for every word in a report.
+
+    A whole line is only doubled or left out when the map says how many there are, and that
+    is not so for the files of a program, which it may open as often as it likes.
+    """
+    lines = text.split("\n")
+    program = ""
+    for n, line in enumerate(lines):
+        if not line.strip() or line == "-":
+            continue
+        child = re.match(r"\+ child (\S+)", line)
+        program = child.group(1) if child else program
+
+        def changed(what, *new, meaning=True):
+            whole = "\n".join([*lines[:n], *new, *lines[n + 1 :]])
+            return "{} in {!r}".format(what, line.strip()[:90]), whole, meaning
+
+        if "+ session ROM" not in line and line != "state":
+            yield changed("without the line")
+            yield changed("the line twice", line, line)
+        arguments = ARGUMENTS.search(line) if "| + args" in line else None
+        words = line[: line.index("| + args")] if arguments else line
+        rest = line[len(words) :]
+        yield changed("one more word", words.rstrip() + " | odd: 1 " + rest)
+        for found in WORD_AND_VALUE.finditer(words):
+            word, value = found.groups()
+            before, after = line[: found.start()], line[found.end() :]
+            free = word in COUNTED or (program, word) == ("desk", "assigned")
+            yield changed(
+                "another " + word,
+                "{}{}: {}{}".format(before, word, _another(value), after),
+                meaning=not free,
+            )
+            yield changed("misspelled " + word, before + word + "q: " + value + after)
+        if not arguments:
+            continue
+        yield changed("one more argument", line + ", odd=1")
+        for found in ARGUMENT.finditer(line, arguments.start()):
+            word, value = found.groups()
+            before, after = line[: found.start()], line[found.end() :]
+            free = word in PAID or (
+                inner and word == "label" and line.strip().startswith(ANY_NAME)
+            )
+            yield changed(
+                "another " + word,
+                "{}{}={}{}".format(before, word, _another(value), after),
+                meaning=not free,
+            )
+            yield changed("misspelled " + word, before + word + "q=" + value + after)
+            yield changed("twice " + word, line + ", " + found.group())
+
+
+def changes_of_threads(text):
+    """Yield (what, new text, if it has a meaning) for every thread in the kernel's list."""
+    lines = text.split("\n")
+    for n, line in enumerate(lines):
+        if not line.strip():
+            continue
+        label, name, place, size, priority, state = line.rsplit(" | ", 5)
+        locked, lowest = bool(LOCKED.fullmatch(label)), bool(LOWEST.fullmatch(label))
+
+        def changed(what, *new, meaning=True):
+            whole = "\n".join([*lines[:n], " | ".join(new), *lines[n + 1 :]])
+            return "{} in {!r}".format(what, line), whole, meaning
+
+        yield changed("another label", label + "x", name, place, size, priority, state)
+        yield changed("another state", label, name, place, size, priority, state + "x")
+        yield changed("one more word", line, "odd")
+        for new in ("at 0 0", "at 1 1"):
+            yield changed(new, label, name, new, size, priority, state, meaning=locked)
+        for new in ("size 2 1", "size 1 2"):
+            yield changed(new, label, name, place, new, priority, state, meaning=locked)
+        usual = "priority 10"
+        yield changed(usual, label, name, place, size, usual, state, meaning=lowest)
+
+
+def small_changes(texts, recorded):
+    """Return every small change, as (what is changed, where, what, new text, if it means anything).
+
+    'texts' is the map and both configurations, and 'recorded' what was written down last.
     """
     changes = [
-        (where, *change)
+        ("texts", where, *change)
         for where in ("outer", "inner")
         for change in changes_of_words(texts[where])
     ]
-    changes += [("map", *change, True) for change in changes_of_cells(texts["map"])]
+    changes += [("texts", "map", *change, True) for change in changes_of_cells(texts["map"])]
+    for where in ("outer", "inner"):
+        report = changes_of_a_report(recorded[where], where == "inner")
+        changes += [("recorded", where, *change) for change in report]
+    changes += [("recorded", "threads", *x) for x in changes_of_threads(recorded["threads"])]
+    return changes
+
+
+def unnoticed(changes, texts, recorded, check):
+    """Make every small change, one at a time. Return (problems, a sentence about it).
+
+    A change that has a meaning must make 'check(texts, recorded)' red, and one without must
+    not.
+    """
     problems = []
-    for where, what, new, meaning in changes:
-        if bool(check({**texts, where: new})) != meaning:
-            text = "not noticed, {}: {}" if meaning else "is not without meaning, {}: {}"
-            problems.append(text.format(where, what))
+    for kind, where, what, new, meaning in changes:
+        if kind == "texts":
+            red = check({**texts, where: new}, recorded)
+        else:
+            red = check(texts, {**recorded, where: new})
+        if bool(red) != meaning:
+            text = "not noticed, {} {}: {}" if meaning else "is not without meaning, {} {}: {}"
+            problems.append(text.format(kind, where, what))
     free = sum(not meaning for *_, meaning in changes)
     note = "{} words and cells changed. {} are values without meaning, the rest are noticed"
     return problems, note.format(len(changes), free)
+
+
+# --- A system that is not a test ---------------------------------------------
+
+
+def without_desk(outer):
+    """Return the configuration around the inner init without the test program.
+
+    This is what a real system looks like before it has got its drivers. ValueError if
+    something is not there to be taken out.
+    """
+    start = outer.find("\n+ start desk |")
+    if start < 0:
+        raise ValueError("there is no test program")
+    end = min(x for x in (outer.find("\n+ ", start + 1), outer.find("\n-", start + 1)) if x > 0)
+    outer = outer[:start] + outer[end:]
+    for line in (
+        "+ service Capture",
+        "+ service Event",
+        "+ capture | + default-policy",
+        "+ event",
+    ):
+        outer, number = re.subn(r"(?m)^ *" + re.escape(line) + r" *\n", "", outer)
+        if number != 1:
+            raise ValueError("found {} times: {}".format(number, line))
+    return outer

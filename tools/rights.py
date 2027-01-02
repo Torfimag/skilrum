@@ -51,7 +51,14 @@ class Map(NamedTuple):
     inside: Part  # in the inner init, and that init itself
     outside: Part  # around it
     tests: Part  # only in the tests: what plays the screen, the mouse and the keyboard
-    settings: dict  # {(program, word, for which program or ""): value}
+    settings: dict  # {(program, word, about whom): value}. "hos x" is what it asks x for
+
+
+class Given(NamedTuple):
+    """What the one who answers is told instead of the name that the program asked with."""
+
+    how: str = ""  # "label" for the whole name, "identity" for the beginning, or "" if nothing
+    name: str = ""
 
 
 class Route(NamedTuple):
@@ -61,11 +68,11 @@ class Route(NamedTuple):
     how: str  # how the name is compared: "label", "label_last", ... or "" if it is not
     name: str
     to: str  # "parent" or the name of a program
-    given: str  # what the one who answers is told instead, or ""
+    given: Given
 
     def __str__(self):
         name = " {} {!r}".format(self.how, self.name) if self.how else " with any name"
-        given = ", as " + self.given if self.given else ""
+        given = ", as {}: {}".format(*self.given) if self.given.how else ""
         return "{}{} from {}{}".format(self.service, name, self.to, given)
 
 
@@ -161,10 +168,10 @@ def _part(rights, files, limits=None):
 def _settings(rows):
     settings = {}
     for program, word, value, _ in rows:
-        found = re.fullmatch(r"`(\w+)`(?: för (\w+))?", word)
+        found = re.fullmatch(r"`(\w+)`(?: för (\w+)| (hos \w+))?", word)
         if not found or not re.fullmatch(r"\w+", value):
             raise ValueError("{}: cannot read the setting {!r}".format(program, word))
-        key = (program, found.group(1), found.group(2) or "")
+        key = (program, found.group(1), found.group(2) or found.group(3) or "")
         if key in settings:
             raise ValueError("the map has a setting twice: {}".format(key))
         settings[key] = value
@@ -248,11 +255,11 @@ def around(rights_map):
 
 def own(program):
     """Memory, threads and a log, each one only the session that is the program's own."""
-    return {Route(service, "unscoped_label", program, "parent", ""): 1 for service in OWN}
+    return {Route(x, "unscoped_label", program, "parent", Given()): 1 for x in OWN}
 
 
 def modules(names):
-    return {Route("ROM", "label_last", name, "parent", ""): None for name in (LINKER, *names)}
+    return {Route("ROM", "label_last", x, "parent", Given()): None for x in (LINKER, *names)}
 
 
 def route_inside(right, programs):
@@ -263,24 +270,28 @@ def route_inside(right, programs):
     program, service, asks, source, _ = right
     to = source if source in programs else "parent"
     if source == KERNEL:
-        return Route(service, "label", asks, to, "")
+        return Route(service, "label", asks, to, Given())
     if asks == ANY:
-        return Route(service, "", "", to, "label: " + program)
+        return Route(service, "", "", to, Given("label", program))
+    if asks.endswith("->"):
+        if to == "parent":
+            # the inner init would have to hand on a name that it does not know the end of
+            raise ValueError("only a program in inner can answer this: {}".format(right))
+        # the rest of the name is up to the program, and it is told too
+        return Route(service, "label_prefix", asks, to, Given("identity", program))
     if service == "File_system" and to == "parent":
         folder = "{} -> /".format
-        return Route(service, "label", folder(asks), to, "label: " + folder(program))
-    if asks.endswith("->"):
-        # the rest of the name is up to the program, and it is told too
-        return Route(service, "label_prefix", asks, to, "identity: " + program)
-    return Route(service, "label", asks, to, "label: " + program)
+        return Route(service, "label", folder(asks), to, Given("label", folder(program)))
+    return Route(service, "label", asks, to, Given("label", program))
 
 
 def route_outside(right):
     _, service, asks, source, _ = right
     to = "parent" if source == KERNEL else source
     if asks == ANY:
-        return Route(service, "", "", to, "")
-    return Route(service, "label_last" if service == "ROM" else "unscoped_label", asks, to, "")
+        return Route(service, "", "", to, Given())
+    how = "label_last" if service == "ROM" else "unscoped_label"
+    return Route(service, how, asks, to, Given())
 
 
 def routes_inside(part):
@@ -297,24 +308,26 @@ def routes_of_inner(part, recorded):
     """Return what the inner init needs to hand on exactly that, and its own."""
     inside = routes_inside(part)
     routes = {**own("inner"), **modules(name for some in part.files.values() for name in some)}
-    routes[Route("ROM", "label", "config", "parent", "label: inner.config")] = None
+    config = Given("label", "inner.config")
+    routes[Route("ROM", "label", "config", "parent", config)] = None
     for program in inside:
-        routes.update({Route(s, "label", program, "parent", ""): 1 for s in OWN})
+        routes.update({Route(s, "label", program, "parent", Given()): 1 for s in OWN})
     for right in part.rights:
         program, service, asks, source, most = right
         if asks == NONE:
             # what it asks for itself has no name of its own, so no program in it can get it.
             # To report it has two clocks more
             most += 2 if recorded and service == "Timer" else 0
-            routes[Route(service, "label", "", source, "")] = most
+            routes[Route(service, "label", "", source, Given())] = most
         elif source == KERNEL:
             name = "{} -> {}".format(program, asks)
-            routes[Route(service, "label", name, "parent", "")] = most
+            routes[Route(service, "label", name, "parent", Given())] = most
         elif source not in inside:
-            name = route_inside(right, inside).given.partition(": ")[2]
-            routes[Route(service, "label", name, source, "")] = most
+            # the inner init asks with the name that it has given the program
+            name = route_inside(right, inside).given.name
+            routes[Route(service, "label", name, source, Given())] = most
     if recorded:
-        routes[Route("Report", "label", "state", "parent", "")] = 1
+        routes[Route("Report", "label", "state", "parent", Given())] = 1
     return routes
 
 
@@ -392,7 +405,7 @@ def read_routes(start):
                 problems.append("cannot judge the route in line {}".format(rule.line))
                 continue
             given = [
-                "{}: {}".format(name, target.get(name))
+                Given(name, target.get(name))
                 for name in ("label", "identity")
                 if name in target.attributes
             ]
@@ -402,7 +415,7 @@ def read_routes(start):
                     how[0] if how else "",
                     rule.get(how[0]) if how else "",
                     target.get("name", "parent"),
-                    given[0] if given else "",
+                    given[0] if given else Given(),
                 )
             )
     return problems, routes
@@ -598,6 +611,18 @@ class Settings:
         self._taken.add(key)
         return self._settings[key]
 
+    def asked(self, program, word, server):
+        """Say if the map says that the program asks the server for this. It may be left out."""
+        about = "hos " + server
+        value = (
+            self.take(program, word, about)
+            if (program, word, about) in self._settings
+            else "no"
+        )
+        if value not in ("yes", "no"):
+            raise ValueError("{} asks {} for {}: {}".format(program, server, word, value))
+        return value == "yes"
+
     def unused(self):
         return [
             "has a setting that nobody looks at: " + " ".join(key)
@@ -678,11 +703,11 @@ def own_config(program, rights_map, settings):
         word = "take_back_after_ms"
         return Expected("config", {word: settings.take(program, word)})
     if program == "nitpicker":
-        nodes = [
-            Expected("capture", {}, (Expected("default-policy", {}),)),
-            Expected("event", {}),
-            Expected("background", {"color": COLOR}),
-        ]
+        nodes = [Expected("background", {"color": COLOR})]
+        if "Capture" in offered(rights_map, program):
+            nodes.append(Expected("capture", {}, (Expected("default-policy", {}),)))
+        if "Event" in offered(rights_map, program):
+            nodes.append(Expected("event", {}))
         for client in [r.program for r in inside.rights if r.source == program]:
             words = ("layer", "content", "label", "hover", "focus")
             domain = {word: settings.take(program, word, client) for word in words}
@@ -705,6 +730,9 @@ def own_config(program, rights_map, settings):
         files = Expected("vfs", {}, (Expected("rom", {"name": image}),))
         return Expected("config", {}, (files, Expected("policy", policy)))
     if fonts:
+        for client in fonts:
+            # it does not matter what it asks for, because no policy here says "writeable"
+            settings.asked(client, "writeable", program)
         names = [name for name in inside.files[program] if name.endswith(".ttf")]
         font = {"name": "regular", "size_px": NUMBER, "cache": SIZE}
         font["path"] = re.compile("/({})".format("|".join(map(re.escape, names))))
@@ -716,15 +744,29 @@ def own_config(program, rights_map, settings):
     raise ValueError("nobody has said what the configuration of {} is to be".format(program))
 
 
-def check_configuration(map_text, outer_text, inner_text, known, recorded=False, instead=None):
+def without_tests(rights_map):
+    """Return the map for a real system, where the test program must not be.
+
+    Its drivers are to have Capture and Event then, and they are not in the map yet. Until
+    they are, nobody may have them.
+    """
+    return rights_map._replace(tests=Part((), {}, {}))
+
+
+def check_configuration(
+    map_text, outer_text, inner_text, known, recorded=False, instead=None, real=False
+):
     """Compare the map with the configuration of both inits. Return problems.
 
     'known' is the words for a place that this version of Genode understands. 'recorded'
     says that the inits are to report what they do, which needs a little more. 'instead' is
-    settings that a test has changed, {(program, word, ""): value}.
+    settings that a test has changed, {(program, word, ""): value}. 'real' is for a system
+    that is not a test.
     """
     try:
         rights_map = read_map(map_text)
+        if real:
+            rights_map = without_tests(rights_map)
         outer, inner = hid.read(outer_text), hid.read(inner_text)
         if not set(instead or {}) <= set(rights_map.settings):
             raise ValueError("a test changes a setting that the map does not have")

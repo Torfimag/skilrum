@@ -113,9 +113,9 @@ class Running(unittest.TestCase):
 
     def test_r1_what_the_one_who_answers_is_told(self):
         for given, expected in (
-            ("", "x -> font -> /a"),
-            ("label: viewer", "viewer"),
-            ("identity: viewer", "viewer -> /a"),
+            (rights.Given(), "x -> font -> /a"),
+            (rights.Given("label", "viewer"), "viewer"),
+            (rights.Given("identity", "viewer"), "viewer -> /a"),
         ):
             route = rights.Route("ROM", "", "", "parent", given)
             self.assertEqual(running.told(route, "x -> font -> /a"), expected)
@@ -163,7 +163,9 @@ class Sessions(unittest.TestCase):
             text = "state\n+ child broker | binary: broker\n  + requested\n"
             child = hid.read(text + "".join(map(line.format, states)) + "-\n").children[0]
             limits = rights_map.inside.limits["broker"]
-            problems, _ = running.check_child(child, routes, ("broker",), limits, {"ROM"}, last)
+            problems, _ = running.check_child(
+                child, routes, ("broker",), limits, {"ROM"}, last, rights_map
+            )
             return [problem for problem in problems if "sessions at once" in problem]
 
         self.assertEqual(judge("OK"), [])
@@ -171,7 +173,7 @@ class Sessions(unittest.TestCase):
         self.assertEqual(judge("OK", "CLOSING"), [])  # just when it is started again
 
     def test_r1_words_that_nobody_has_read_what_they_mean(self):
-        good = "state\n+ child x | binary: x\n  + requested\n"
+        good = "state\n+ child x | binary: x\n  + ram\n  + caps\n  + provided\n  + requested\n"
         good += "    + session A | state: OK | + args | : a\n-\n"
         self.assertEqual(running.odd_words(hid.read(good).children[0]), [])
         for old, new in (
@@ -180,10 +182,91 @@ class Sessions(unittest.TestCase):
             ("state: OK", "state: OK | odd: 1"),
             ("+ args", "+ args | odd: 1"),
             ("+ session A", "+ odd"),
+            ("  + provided\n", ""),
+            ("  + provided\n", "  + provided\n  + provided\n"),
         ):
             self.assertTrue(
                 running.odd_words(hid.read(good.replace(old, new)).children[0]), new
             )
+
+
+class Arguments(unittest.TestCase):
+    """What the programs ask with (rule R1). Genode skips a word that it does not know."""
+
+    rights_map = rights.read_map(MAP)
+
+    def test_they_are_read(self):
+        found = {"cap_quota": "3", "label": '"a -> b, c"', "ram_quota": "6K"}
+        text = 'cap_quota=3, label="a -> b, c", ram_quota=6K'
+        self.assertEqual(running.read_arguments(text), found)
+        self.assertEqual(running.read_arguments(", " + text), found)
+
+    def test_what_cannot_be_read_is_an_error(self):
+        for text in (
+            "",
+            "a",
+            "a=",
+            "a=1 b=2",
+            "a=1,",
+            ", , a=1",
+            'a="b',
+            'a="b"c',
+            "a=1, a=2",
+            "a=1; b=2",
+        ):
+            with self.assertRaises(ValueError, msg=text):
+                running.read_arguments(text)
+
+    def judge(self, name, service, asked, **words):
+        arguments = {
+            "label": '"{}"'.format(asked),
+            "ram_quota": "8K",
+            "cap_quota": "2",
+            **words,
+        }
+        session = running.Session(service, asked, asked, arguments, "OK")
+        return running.check_arguments(name, session, self.rights_map)
+
+    def test_r1_what_nobody_has_read(self):
+        self.assertEqual(self.judge("broker", "PD", "broker"), [])
+        self.assertEqual(self.judge("broker", "Timer", "broker -> "), [])
+        for word, value in (
+            ("managing_system", "yes"),
+            ("virt_space", "0"),
+            ("writeable", "0"),
+        ):
+            self.assertTrue(self.judge("broker", "PD", "broker", **{word: value}), word)
+        self.assertTrue(self.judge("broker", "PD", "broker", ram_quota="all"))
+
+    def test_r6_only_the_dialog_library_asks_to_write_and_only_for_fonts(self):
+        def judge(name, asked, writeable):
+            words = {"tx_buf_size": "4096", "writeable": writeable}
+            return bool(self.judge(name, "File_system", asked, **words))
+
+        self.assertFalse(judge("broker", "broker -> documents -> /", "0"))
+        self.assertTrue(judge("broker", "broker -> documents -> /", "1"))
+        self.assertFalse(judge("inner", "inner -> broker -> /", "0"))
+        self.assertTrue(judge("inner", "inner -> broker -> /", "1"))
+        self.assertFalse(judge("viewer", "viewer -> font -> /", "1"))
+        self.assertTrue(judge("viewer", "viewer -> font -> /", "0"))  # not as the map says
+        self.assertTrue(judge("disk", "disk -> /", "0"))  # has no file system in the map
+        self.assertTrue(self.judge("broker", "File_system", "broker -> documents -> /"))
+
+    def test_r1_the_priority_that_is_asked_for(self):
+        for name, asked, lowest in (
+            ("viewer", "viewer", True),
+            ("viewer", "viewer -> view", True),
+            ("inner", "inner -> viewer", True),
+            ("inner", "inner -> viewer -> view", True),
+            ("inner", "inner -> broker", False),
+            ("inner", "inner", False),
+            ("desk", "desk", False),
+        ):
+            self.assertEqual(
+                bool(self.judge(name, "CPU", asked, priority="0x8000")), not lowest
+            )
+            self.assertEqual(bool(self.judge(name, "CPU", asked, priority="0x0")), lowest)
+            self.assertEqual(bool(self.judge(name, "CPU", asked)), lowest)
 
 
 class Threads(unittest.TestCase):
@@ -217,6 +300,24 @@ class Threads(unittest.TestCase):
             self.assertIn(old, self.VIEWER)
             wrong = self.VIEWER.replace(old, new)
             self.assertTrue(self.judge(self.BROKER, wrong), new)
+
+    def test_r1_threads_around_the_system(self):
+        line = "thread {} | ep | at 0 0 | size 1 1 | priority 10 | {}\n".format
+        for label in ("kernel", "core", "init", "init -> timer", "init -> system"):
+            text = line(label, "UNATTACHED")
+            self.assertEqual(running.check_threads(text, self.rights_map, 2, False), [], label)
+        for label in (
+            "spy",
+            "init -> spy",
+            "init -> system2",
+            "core -> spy",
+            "init -> timer -> x",
+        ):
+            text = line(label, "UNATTACHED")
+            self.assertTrue(running.check_threads(text, self.rights_map, 2, False), label)
+            text = line(label, "DEAD")
+            self.assertEqual(running.check_threads(text, self.rights_map, 2, False), [], label)
+        self.assertTrue(running.check_threads(line("init", "ODD"), self.rights_map, 2, False))
 
     def test_dead_threads_do_not_count(self):
         dead = "inner -> viewer | ep | at 0 0 | size 0 0 | priority 0 | DEAD"
