@@ -40,7 +40,7 @@ De två första behövs båda. Konfigurationen visar även rättigheter som inge
 
 **Det som inte går att tolka är rött.** Genode hoppar över ord som är felstavade eller okända, utan att säga till. Kontrollen gör det aldrig, varken i konfigurationen eller i rapporten.
 
-**Det här måste finnas och se rätt ut, men värdet jämförs inte,** eftersom det inte ger någon något: filserverns eget minne (`ram` vid `rump`), diskens `block_size`, storlek, minne och vilket av de två typsnitten (`size_px`, `cache`, `path`) och skärmens bakgrundsfärg (`color`). Programmet `desk` finns bara i testerna. Dess minne och steg jämförs inte alls, men kopplingarna gör det. I rapporten jämförs inte hur mycket minne som är använt, eller hur mycket en session betalats med.
+**Det här måste finnas och se rätt ut, men värdet jämförs inte,** eftersom det inte ger någon något: filserverns eget minne (`ram` vid `rump`), diskens `block_size`, storlek, minne och vilket av de två typsnitten (`size_px`, `cache`, `path`) och skärmens bakgrundsfärg (`color`). Programmet `desk` finns bara i testerna. Dess minne och steg jämförs inte alls, men kopplingarna gör det. I rapporten jämförs inte hur mycket minne som är använt eller som en session betalats med, var trådarna i ett program som får ligga var som helst finns, eller vad ett program kallar sin egen klocka och sitt eget fönster.
 
 **Det som programmen ber om är inte det som de får.** Servern avgör vem som får skriva, och `init` avgör turordningen och tar bort det som konfigurationen inte tillåter *(läst)*. Ett nytt ord i en begäran är ändå rött, eftersom det betyder att ett program gör något som ingen har tittat på. Orden som är lästa står i `ALSO` i `tools/running.py`.
 
