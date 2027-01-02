@@ -22,7 +22,7 @@ proc folder { } { return "
   + config
     + vfs | + rump | fs: ext2fs | ram: 16M | writeable: no
     + policy | label: inner -> broker -> / | root: /
-  + route[modules { ld.lib.so vfs vfs.lib.so vfs_rump.lib.so rump.lib.so rump_fs.lib.so libc.lib.so libm.lib.so }]
+  + route[modules { ld.lib.so vfs vfs.lib.so vfs_rump.lib.so rump.lib.so rump_fs.lib.so }]
     + service Block | + child disk
     + service Timer | + child timer
     + service RM | + parent[own documents]" }

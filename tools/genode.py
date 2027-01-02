@@ -290,6 +290,37 @@ def boot_image(script, name, values):
     return image
 
 
+def configuration(image, name, module):
+    """Return a configuration that is in a boot image, from the copy of it.
+
+    It is compared with the image, so that what is judged is what runs.
+    """
+    path = BUILD / "var" / "run" / "{}.{}".format(name, module)
+    text = path.read_bytes()
+    if len(text) < 100 or text not in image.read_bytes():
+        raise Failed("{} is not what is in the boot image".format(path.name))
+    return text.decode("utf-8")
+
+
+def place_words(header=None):
+    """Return the words for a place among the processors that the locked Genode knows.
+
+    They are read from its own code, because it skips a word that it does not know. Then a
+    program that is to be kept on one processor can run on all of them.
+    """
+    if header is None:
+        path = DEPOT / "genodelabs/api/base" / VERSIONS["api/base"] / "include/base/affinity.h"
+        header = path.read_text("utf-8")
+    words = set()
+    for kind in ("Space", "Location"):
+        code = header.partition("static {} from_node(".format(kind))[2].partition("\n\t\t\t\t}")[0]
+        found = re.findall(r'attribute_value\("(\w+)"', code)
+        if len(found) != {"Space": 2, "Location": 4}[kind]:
+            raise Failed("cannot see which words Genode knows for a place")
+        words |= set(found)
+    return words
+
+
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -308,8 +339,7 @@ def versions():
         "genode": "sculpt-26.10.2",
         "rustc": first_line(["rustc", "--version"]),
         "compiler": first_line([compiler, "--version"]),
-        # Tells a tool chain from Genode Labs from one that was built locally.
-        "compiler_sha256": sha256(compiler) if compiler.is_file() else "missing",
+        # If it is the one from Genode Labs is a step of its own, see tools/tool_chain.py
         "linker": first_line([PREFIX + "ld", "--version"]),
         "qemu": first_line(["qemu-system-x86_64", "--version"]),
     }

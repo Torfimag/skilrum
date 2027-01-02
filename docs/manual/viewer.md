@@ -41,7 +41,7 @@ Filen kopieras aldrig. Visaren läser direkt ur den lånade kopian och minns bar
 2. **Den ber om att få besked** om filen tas tillbaka. Det görs före allt annat, så att inget besked kan missas.
 3. **Den hämtar kopian** och kontrollerar i tur och ordning: att det finns en, att minnet inte är större än en fil på 1 MB kräver, att versionen är 1, och att längden ryms i minnet. Först då läses filen.
 4. **Den visar 30 rader** med högst 80 tecken. En längre rad fortsätter på nästa.
-5. **Pekar användaren på *Point here to go down*** bläddrar den nedåt, först tio rader i sekunden. Takten dubblas varje sekund. Slutet på en vanlig textfil på 1 MB nås på ungefär elva sekunder. Finns inget mer åt det hållet är knappen tom.
+5. **Pekar användaren på *Point here to go down*** bläddrar den nedåt, och på *Point here to go up* uppåt, först tio rader i sekunden. Takten dubblas varje sekund. Slutet på en vanlig textfil på 1 MB nås på ungefär elva sekunder. Finns inget mer åt det hållet är knappen tom.
 6. **När filen tas tillbaka** släpper visaren den direkt och skriver det i fönstret. 500 ms efter beskedet tar kärnan bort minnet, vad visaren än gör (R10).
 
 ## Vad som visas som vad
@@ -70,6 +70,11 @@ Inga. Gränserna för minne och kapabiliteter står i `rattighetskarta.md`, och 
 | `has no file to show: The file could not be read.` | Kopian följer inte kontraktet: fel version, falsk längd eller för stor |
 | `has no file to show: The file is empty.` | Filen har 0 byte. Förmedlaren ska aldrig låna ut en sådan |
 | `let go of the file` | Filen togs tillbaka och är släppt |
+
+Rader som kommer från Genodes hjälpprogram, inte från visaren själv:
+
+| I loggen | Betyder |
+|---|---|
 | `Warning: view: RAM upgrade of Gui failed` | Ofarlig. `menu_view` ber om mer minne vid starten och får det av visaren |
 | `child "view" requests resources` | Samma sak |
 | `Warning: attempt to handle the same signal context twice (nested)`, från `view` | Kommer från Genodes hjälpprogram vid snabb bläddring. Bilden blev rätt ändå. Orsaken är inte utredd |

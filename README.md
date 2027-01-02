@@ -35,7 +35,8 @@ Here now:
   only Rust with `unsafe`. `boundary/text/` is for the viewer and is built
   apart from the rest.
 - `tests/boundary/` — random input through that boundary.
-- `tools/` — the conductor, which builds, starts QEMU and judges.
+- `tools/` — the conductor, which builds, starts QEMU and judges, and the check
+  of the rights map.
 - `docs/` — the 19 rules (`regler.md`), what each program may reach
   (`rattighetskarta.md`) and how it may use it (`kontrakt.md`), all in
   Swedish, the log and decision records.
@@ -58,7 +59,7 @@ There is nothing to use yet, only checks to run. The target is Sculpt OS
 
 | Command | Checks | Needs |
 |---|---|---|
-| `./test 1` | Formatting, warnings, tests, dependencies, rule coverage | [rustup](https://rustup.rs), `cargo-deny`, Python 3.9 |
+| `./test 1` | Formatting, warnings, tests, dependencies, rule coverage, and that the manual is up to date | [rustup](https://rustup.rs), `cargo-deny`, Python 3.9 |
 | `./test deep` | Changes the logic in small ways to see that a test notices, and sends random input through the boundary | As below, and `clang`, `libclang-rt-18-dev`, `cargo-mutants` |
 | `./test 2` | Test programs on Genode's own kernel in QEMU | Ubuntu 24.04 on x86-64, `qemu-system-x86`, `expect`, `tcl`, `libfl2`, `e2fsprogs`, Genode's tool chain |
 | `./test 3` | The same on a real computer | Not built. Reports failure, not success |
@@ -83,6 +84,11 @@ after it is told to let go, whatever it does. When to lend and take back is
 decided by the Rust logic. There is no file picker yet, so the file always has
 the same name, and nothing has been tried on a real computer. Most refusals
 have a twin with exactly that right, which must succeed.
+
+What each program may reach is written in a map, `docs/rattighetskarta.md`.
+`./test 2` compares it with the configuration before the system starts, and with
+what Genode reports while it runs. Anything more than the map says is red, and so
+is anything less. See `docs/manual/regelkontroll.md`, in Swedish.
 
 ## Licence
 

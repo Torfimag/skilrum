@@ -268,8 +268,9 @@ struct Rogue::Main
 		if (number)
 			for (;;) (void)_file(0);
 
+		/* so few that there is time for a line also on a slow computer, with 64 threads */
 		for (unsigned long n = 1; ; n++) {
-			for (unsigned i = 0; i < 1'000'000; i++)
+			for (unsigned i = 0; i < 100'000; i++)
 				(void)_copy->local_addr<char const volatile>()[8 + i % 16];
 			log("still reads ", n);
 		}

@@ -13,6 +13,7 @@ import subprocess
 import deep
 import genode
 import layer2
+import manual
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MILESTONES = ["F", "P0", "P1", "P2", "P3", "P4", "P5"]
@@ -21,6 +22,10 @@ TIME_LIMIT = 1800  # seconds per step
 NOT_BUILT = {
     "3": "Layer 3 (real computer) is not built yet. It is planned for P4.4.",
 }
+
+# Steps that say how much they tried, also when they are green.
+WITH_A_NUMBER = ("rule coverage", "manual", "mutations", "fuzzing", "tool chain")
+WITH_A_NUMBER += ("planted errors", "small changes")
 
 RULE_ROW = re.compile(r"^\|\s*\**R(\d+)\**\s*\|.*\|\s*(?:P\d–)?(P\d)\s*\|\s*$")
 RULE_COUNT = re.compile(r"^Antal regler: (\d+)$", re.MULTILINE)
@@ -174,6 +179,13 @@ def layer_1(_):
         problems, note = [str(error)], ""
     yield "rule coverage", problems, note, {}
 
+    try:
+        problems, names = manual.check()
+        note = "a page for each of " + ", ".join(names)
+    except (OSError, ValueError) as error:
+        problems, note = [str(error)], ""
+    yield "manual", problems, note, {}
+
 
 def versions(layer):
     if layer == "deep":
@@ -222,7 +234,7 @@ def main(arguments):
                 print("       - " + problem)
             for line in output.strip().splitlines()[-25:]:
                 print("       | " + line)
-        elif step.startswith(("rule coverage", "mutations", "fuzzing")):
+        elif step.startswith(WITH_A_NUMBER):
             print("       " + output)
         report["steps"].append({"step": step, "problems": problems, "sha256": hashes})
 

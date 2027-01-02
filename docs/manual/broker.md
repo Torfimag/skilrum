@@ -68,7 +68,7 @@ Loggen innehåller aldrig filens namn eller innehåll. `N` och `M` är nummer p�
 | `ready` | Mappen går att nå, och visare kan fråga |
 | `viewer N, request M: asked` | En visare vill ha en fil |
 | `viewer N, request M: lent` | Den har fått en kopia |
-| `viewer N, request M: no copy, …` | Ingen kopia blev gjord, och varför: `it is not there`, `not an ordinary file`, `empty`, `too big`, `no room`, `could not be read`. Visaren får inte veta skälet (R5) |
+| `viewer N, request M: no copy, …` | Ingen kopia blev gjord, och varför: `it is not there`, `not an ordinary file`, `empty`, `too big`, `no room`, `could not be read`, `unknown answer from the logic`. Visaren får inte veta skälet (R5) |
 | `viewer N, request M: refused` | Visaren har fått nej. `request 0` betyder att någon annan redan betjänas |
 | `viewer N, request M: taken back` | Visaren har fått beskedet, och klockan går |
 | `viewer N, request M: freed after T ms` | Minnet är borta, T ms efter beskedet |
@@ -91,6 +91,7 @@ Allt som kan gå fel hör till en av två sorter:
 | Den är över 1 MB | Avvisa | `too big` |
 | Minnet räcker inte. Kartan ger 3 MB, och 2 räcker för en fil på 1 MB | Avvisa | `no room` |
 | Filen går inte att öppna eller läsa, är kortare eller längre än filservern sagt, eller **ändras medan den läses** | Avvisa | `could not be read` |
+| Logiken svarar något okänt på frågan om filen får lånas ut. Ska aldrig hända, eftersom de byggs ihop | Avvisa | `unknown answer from the logic` |
 | Filservern svarar inte inom en sekund på en del av filen | **Stanna** | `the file server does not answer` |
 | Filservern svarar på något annat än det som frågades | **Stanna** | `the file server gave another answer` |
 | Logiken säger åt den att kopiera när det redan finns en kopia | **Stanna** | `told to copy while there is a copy` |

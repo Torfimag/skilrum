@@ -12,11 +12,14 @@ proc given { name } {
 	return $::env($name)
 }
 
-# write a text that becomes a boot module
+# write a text that becomes a boot module. There is also a copy beside the run directory,
+# which Genode's tool empties. tools/genode.py reads it from there.
 proc install_text { name text } {
-	set fh [open [run_dir]/genode/$name "WRONLY CREAT TRUNC"]
-	puts -nonewline $fh $text
-	close $fh
+	foreach path [list [run_dir]/genode/$name [run_dir].$name] {
+		set fh [open $path "WRONLY CREAT TRUNC"]
+		puts -nonewline $fh $text
+		close $fh
+	}
 }
 
 # kernel, dynamic linker, timer and init, as signed by Genode Labs
@@ -24,8 +27,16 @@ proc install_genode { } {
 	import_from_depot genodelabs/src/base-hw-pc/[given GENODE_BASE_HW_PC] \
 	                  genodelabs/src/init/[given GENODE_INIT] }
 
+# text that is only there when Genode's own report is written down, see recorder.inc
+set recorded "no"
+proc recording { text } { return [expr {$::recorded == "yes" ? $text : ""}] }
+
+# what an init is to report about its programs
+set report "
++ report | requested: yes | provided: yes | session_args: yes | child_ram: yes | child_caps: yes | delay_ms: 500 | buffer: 64K"
+
 # what the kernel offers to init, which hands it on only where a route says so
-proc parent_provides { } { return {
+proc parent_provides { } { return "[recording $::report]
 + parent-provides
   + service ROM
   + service PD
@@ -35,16 +46,31 @@ proc parent_provides { } { return {
   + service IO_MEM
   + service IO_PORT
   + service IRQ
-  + service TRACE} }
+  + service TRACE[recording "
+  + service Report"]" }
+
+# one ROM module each, by name
+proc modules { names } {
+	set routes ""
+	foreach name $names { append routes "
+    + service ROM | label_last: $name | + parent" }
+	return $routes }
+
+#
+# Memory, threads and a log, all of them the one that every program gets at its start. A
+# second session with another name is refused. If a program could open more logs, it could
+# choose their names, and with a line feed in the name it could write lines that seem to
+# come from another program.
+#
+proc own { name } { return "
+    + service PD  | unscoped_label: $name | + parent
+    + service CPU | unscoped_label: $name | + parent
+    + service LOG | unscoped_label: $name | + parent" }
 
 #
 # Start one program with the least it needs to exist: its own binary and the
 # dynamic linker, memory, threads and a log. 'routes' is added to that. There is
 # no default route, so anything not listed is refused.
-#
-# The log route names one session, the one every program gets at its start. If a
-# program could open more, it could choose their names, and with a line feed in
-# the name it could write lines that seem to come from another program.
 #
 # A program without a config stops at once, so it gets one even if it is empty.
 #
@@ -60,17 +86,10 @@ proc start { name binary {routes ""} {config ""} {provides ""} {core ""} } {
 + start $name | caps: 120 | ram: 4M
   + binary $binary$core$provides
   + config$config
-  + route
-    + service ROM | unscoped_label: ld.lib.so | + parent
-    + service ROM | unscoped_label: $binary | + parent
-    + service PD  | + parent
-    + service CPU | + parent
-    + service LOG | unscoped_label: $name | + parent$routes" }
+  + route[modules [list ld.lib.so $binary]][own $name]$routes" }
 
-proc start_timer { } { return [start timer timer "
-    + service IO_PORT | + parent
-    + service IO_MEM  | + parent
-    + service IRQ     | + parent" "" Timer] }
+# Genode's clock for this kernel, which asks the kernel for the time and needs no hardware
+proc start_timer { } { return [start timer timer "" "" Timer] }
 
 # how many processor cores init may place programs on
 proc affinity_space { cores } { return "
@@ -78,19 +97,15 @@ proc affinity_space { cores } { return "
 
 #
 # Start an init with a configuration of its own. It gets what its programs need and
-# no more: the ROM modules in 'modules', and one log session for each program in
-# 'programs', named after it. A new name would let a program write in the name of
-# another.
+# no more: the ROM modules in 'names', and for each program in 'programs' memory, threads
+# and a log, named after it. A new name would let a program write in the name of another.
 #
-proc start_init { name config modules programs } {
-	set routes ""
-	foreach module $modules { append routes "
-    + service ROM | label_last: $module | + parent" }
-	foreach program $programs { append routes "
-    + service LOG | label: $program | + parent" }
+proc start_init { name config names programs } {
+	set routes [modules $names]
+	foreach program $programs { foreach service { PD CPU LOG } { append routes "
+    + service $service | label: $program | + parent" } }
 	regsub -all {\n} $config "\n    " config
-	set result [start $name init "
-    + service ROM | label_last: ld.lib.so | + parent$routes
+	set result [start $name init "$routes
     + service Timer | + child timer" $config]
 	# only its own quota, which comes first, and not those of its programs
 	regsub {caps: 120 \| ram: 4M} $result "caps: 1000 | ram: 32M" result
