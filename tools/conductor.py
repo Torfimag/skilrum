@@ -24,7 +24,7 @@ NOT_BUILT = {
 }
 
 # Steps that say how much they tried, also when they are green.
-WITH_A_NUMBER = ("rule coverage", "manual", "mutations", "fuzzing")
+WITH_A_NUMBER = ("rule coverage", "manual", "mutations", "fuzzing", "tool chain")
 WITH_A_NUMBER += ("planted errors", "small changes")
 
 RULE_ROW = re.compile(r"^\|\s*\**R(\d+)\**\s*\|.*\|\s*(?:P\d–)?(P\d)\s*\|\s*$")

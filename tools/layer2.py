@@ -9,6 +9,7 @@ The programs under test may lie. Therefore:
 - An empty log, a timeout and a crash are red.
 """
 
+import os
 import re
 import secrets
 import select
@@ -20,6 +21,7 @@ import font
 import genode
 import recorded
 import screen
+import tool_chain
 import window
 from lines import faults, not_started, parse, said
 
@@ -705,6 +707,12 @@ def steps(folder):
     except genode.Failed as error:
         problems = [str(error)]
     yield "signatures of Genode's files", problems, "", {}
+    if problems:
+        return
+
+    strict = os.environ.get("GITHUB_ACTIONS") == "true"
+    problems, note, found = tool_chain.check(genode.TOOL_CHAIN, strict)
+    yield "tool chain", problems, note, {"tool chain": found}
     if problems:
         return
 

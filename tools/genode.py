@@ -339,8 +339,7 @@ def versions():
         "genode": "sculpt-26.10.2",
         "rustc": first_line(["rustc", "--version"]),
         "compiler": first_line([compiler, "--version"]),
-        # Tells a tool chain from Genode Labs from one that was built locally.
-        "compiler_sha256": sha256(compiler) if compiler.is_file() else "missing",
+        # If it is the one from Genode Labs is a step of its own, see tools/tool_chain.py
         "linker": first_line([PREFIX + "ld", "--version"]),
         "qemu": first_line(["qemu-system-x86_64", "--version"]),
     }
